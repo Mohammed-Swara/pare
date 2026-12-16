@@ -75,6 +75,7 @@
     });
 
     var roleText = sessionUser.isAdmin ? S.t("roleAdmin") : S.t("roleViewer");
+    var showMyNet = sessionUser.isAdmin || Boolean(state.showAccountsToViewers);
 
     return (
       '<section class="summary-strip stagger-1">' +
@@ -88,10 +89,12 @@
           '</div>' +
         '</div>' +
         '<div class="summary-metrics">' +
-          '<div>' +
-            '<div class="summary-stat-label">' + S.escapeHtml(S.t("yourNetLabel")) + '</div>' +
-            '<div class="summary-stat-val ' + netCls + '"><span class="num">' + netPrefix + S.escapeHtml(S.formatIQD(myNet, true)) + '</span></div>' +
-          '</div>' +
+          (showMyNet ? (
+            '<div>' +
+              '<div class="summary-stat-label">' + S.escapeHtml(S.t("yourNetLabel")) + '</div>' +
+              '<div class="summary-stat-val ' + netCls + '"><span class="num">' + netPrefix + S.escapeHtml(S.formatIQD(myNet, true)) + '</span></div>' +
+            '</div>'
+          ) : '') +
           '<div>' +
             '<div class="summary-stat-label">' + S.escapeHtml(S.t("sessionTotalLabel")) + '</div>' +
             '<div class="summary-stat-val"><span class="num">' + S.escapeHtml(S.formatIQD(totalGroupSpend, true)) + '</span></div>' +
@@ -206,7 +209,7 @@
     if (!isOpen) {
       return (
         '<div style="margin-bottom:14px;" class="stagger-2">' +
-          '<button type="button" class="btn-primary" style="width:100%; min-height:44px; border-radius:14px;" data-ledger-action="toggle-composer">' +
+          '<button type="button" class="btn-add-green" style="width:100%; min-height:44px; border-radius:14px;" data-ledger-action="toggle-composer">' +
             S.escapeHtml(S.t("addPaymentToggle")) +
           '</button>' +
         '</div>'
@@ -303,7 +306,7 @@
             '</div>' +
 
             '<div class="chip-row">' +
-              '<button type="submit" class="btn-primary" style="min-width:150px;">' +
+              '<button type="submit" class="btn-add-green" style="min-width:150px;">' +
                 S.escapeHtml(formDraft.editId ? S.t("updateCalcBtn") : S.t("saveCalcBtn")) +
               '</button>' +
               (formDraft.editId ? '<button type="button" data-ledger-action="cancel-edit">' + S.escapeHtml(S.t("cancelEditBtn")) + '</button>' : '') +
@@ -463,8 +466,27 @@
     );
   }
 
-  // INDIVIDUAL ACCOUNTS: Simple Name + Net Balance row (tap to reveal Paid Out, Own Share, Gets Back, Owes)
-  function renderAccountsSection(summary) {
+  // INDIVIDUAL ACCOUNTS: Hidden from viewers until Admin approves!
+  function renderAccountsSection(state, summary, sessionUser) {
+    var isAdmin = sessionUser && sessionUser.isAdmin;
+    var visibleToViewers = Boolean(state.showAccountsToViewers);
+    if (!isAdmin && !visibleToViewers) {
+      return "";
+    }
+
+    var visibilityControls = "";
+    if (isAdmin) {
+      visibilityControls =
+        '<div class="chip-row">' +
+          '<span class="mini-badge ' + (visibleToViewers ? "pos" : "warn") + '">' +
+            S.escapeHtml(visibleToViewers ? S.t("visibleToAllTag") : S.t("hiddenFromViewersTag")) +
+          '</span>' +
+          '<button type="button" class="btn-sm ' + (visibleToViewers ? "" : "btn-pos") + '" data-ledger-action="toggle-accounts-visibility">' +
+            S.escapeHtml(visibleToViewers ? S.t("hideFromAllBtn") : S.t("showToAllBtn")) +
+          '</button>' +
+        '</div>';
+    }
+
     var list = (summary.accountList || []).filter(function (a) { return a && a.user.active !== false; });
     var itemsHtml = list.map(function (a) {
       var uid = a.user.id;
@@ -526,6 +548,7 @@
       '<section class="elevated-card stagger-3">' +
         '<div class="card-head with-border">' +
           '<h2 class="card-title">' + S.escapeHtml(S.t("accountsTitle")) + '</h2>' +
+          visibilityControls +
         '</div>' +
         '<div class="tap-list">' + itemsHtml + '</div>' +
       '</section>'
@@ -810,7 +833,7 @@
         renderAdminComposer(state, sessionUser) +
         renderPaymentsSection(state, summary, sessionUser) +
         renderSettlementsSection(state, summary, sessionUser) +
-        renderAccountsSection(summary) +
+        renderAccountsSection(state, summary, sessionUser) +
         renderGayalakaSection(state, sessionUser) +
       '</main>' +
       renderPageModal(state, summary) +
@@ -876,6 +899,14 @@
         payload: { visible: nextVis }
       });
       UI.showToast(nextVis ? S.t("toastVisibilityOn") : S.t("toastVisibilityOff"));
+    } else if (act === "toggle-accounts-visibility") {
+      if (!sessionUser || !sessionUser.isAdmin) return;
+      var nextAccVis = !state.showAccountsToViewers;
+      await S.dispatch({
+        type: "SET_ACCOUNTS_VISIBILITY",
+        payload: { visible: nextAccVis }
+      });
+      UI.showToast(nextAccVis ? S.t("toastVisibilityOn") : S.t("toastVisibilityOff"));
     } else if (act === "add-quick-amount") {
       var addVal = Number(btn.getAttribute("data-add-amt")) || 0;
       var curVal = S.parseCleanInt(formDraft.amountRaw);
@@ -1000,19 +1031,15 @@
 
   appEl.addEventListener("submit", async function (e) {
     if (e.target && e.target.id === "pare-login-form") {
-      e.preventDefault();
-      var uid = document.getElementById("login-user-select").value;
-      var pin = document.getElementById("login-pin-input").value;
-      var res = S.loginWithPin(uid, pin);
-      if (!res.ok) {
-        loginError = S.t("wrongPin");
-        render(S.getState(), false);
-        return;
+      var ok = await UI.handleLoginSubmit(
+        e,
+        function (msg) { loginError = msg; },
+        function () { render(S.getState(), false); }
+      );
+      if (ok) {
+        appEl.classList.add("boot-animate");
+        setTimeout(function () { appEl.classList.remove("boot-animate"); }, 650);
       }
-      loginError = "";
-      appEl.classList.add("boot-animate");
-      setTimeout(function () { appEl.classList.remove("boot-animate"); }, 650);
-      render(S.getState(), false);
       return;
     }
 
@@ -1133,6 +1160,9 @@
       if (!approvalText) {
         pageModal.error = S.t("errGayalakaMsg");
         render(S.getState(), false);
+        return;
+      }
+      if (!window.confirm(S.t("gayalakaFinalConfirm"))) {
         return;
       }
       var curState = S.getState();

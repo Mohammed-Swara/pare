@@ -1,12 +1,16 @@
 /* ==========================================================================
-   PARE - STATE, ACCOUNTING ENGINE & GOOGLE DRIVE SYNC
+   PARE / MONEY - HARDENED STATE, ACCOUNTING & CLOUD SYNC ENGINE (V2)
    ========================================================================== */
 
 (function () {
-  var STORAGE_KEY = "pare_ledger_state_v1";
-  var SESSION_KEY = "pare_user_session_v1";
+  var STORAGE_KEY = "pare_ledger_state_v2";
+  var PUBLIC_BOOT_KEY = "pare_public_boot_v2";
+  var SESSION_KEY = "pare_user_session_v2";
   var PREFS_KEY = "pare_ui_prefs_v1";
   var CLOUD_URL_KEY = "pare_cloud_api_url_v1";
+
+  var localFailedAttempts = 0;
+  var localLockoutUntil = 0;
 
   function todayISO() {
     var d = new Date();
@@ -24,6 +28,31 @@
     return (prefix || "id") + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
   }
 
+  // Prototype-pollution-safe JSON parser
+  function safeJsonParse(raw) {
+    return JSON.parse(raw, function (key, value) {
+      if (key === "__proto__" || key === "constructor" || key === "prototype") {
+        return undefined;
+      }
+      return value;
+    });
+  }
+
+  // Strict input sanitizer (strips control bytes and enforces length bounds)
+  function sanitizeText(val, maxLen) {
+    var limit = maxLen || 240;
+    var s = String(val == null ? "" : val)
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "")
+      .trim();
+    if (s.length > limit) s = s.slice(0, limit);
+    return s;
+  }
+
+  function cleanDate(val) {
+    var s = sanitizeText(val, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : todayISO();
+  }
+
   function formatIQD(num, includeCurrency) {
     var n = Math.round(Number(num) || 0);
     var sign = n < 0 ? "-" : "";
@@ -33,24 +62,29 @@
   }
 
   function parseCleanInt(raw) {
-    if (typeof raw === "number") return Math.round(raw);
+    if (typeof raw === "number") {
+      var rn = Math.round(raw);
+      return isFinite(rn) && Math.abs(rn) <= 1000000000 ? rn : 0;
+    }
     if (!raw) return 0;
-    // Normalize Eastern Arabic / Kurdish digits if typed on mobile keyboard
     var normalized = String(raw)
       .replace(/[٠-٩]/g, function (d) { return String(d.charCodeAt(0) - 1632); })
       .replace(/[۰-۹]/g, function (d) { return String(d.charCodeAt(0) - 1776); })
       .replace(/[^0-9.-]/g, "");
     var parsed = Number(normalized);
-    return isFinite(parsed) ? Math.round(parsed) : 0;
+    if (!isFinite(parsed)) return 0;
+    var rounded = Math.round(parsed);
+    if (Math.abs(rounded) > 1000000000) return 0;
+    return rounded;
   }
 
   function createInitialState() {
     var cfg = window.PARE_CONFIG || {};
     var users = (cfg.DEFAULT_USERS || []).map(function (u) {
       return {
-        id: u.id,
-        name: u.name,
-        pin: String(u.pin || "0000"),
+        id: sanitizeText(u.id, 40),
+        name: sanitizeText(u.name, 40),
+        pin: sanitizeText(u.pin || "1111", 32),
         isAdmin: Boolean(u.isAdmin),
         taxiRole: u.taxiRole || "none",
         active: u.active !== false
@@ -65,37 +99,41 @@
       ];
     }
     return {
-      version: 1,
+      version: 2,
       updatedAt: nowStamp(),
       nextSeq: 1,
       nextTaxiSeq: 1,
       nextSessionSeq: 1,
       showSettlementsToViewers: false,
+      showAccountsToViewers: false,
+      showLoginNamesList: false,
       taxiDriveRate: Number(cfg.DEFAULT_TAXI_DRIVE_RATE) || 3000,
       users: users,
-      calculations: [],     // active session expenses & repayments
-      archivedSessions: [], // closed گایەلەکە sessions visible on History page
-      taxiEntries: [],      // fare, drive, payout
-      reports: []           // viewer reports on payments
+      calculations: [],
+      archivedSessions: [],
+      taxiEntries: [],
+      reports: []
     };
   }
 
   function normalizeState(raw) {
     var base = createInitialState();
     if (!raw || typeof raw !== "object") return base;
-    base.version = raw.version || 1;
+    base.version = raw.version || 2;
     base.updatedAt = raw.updatedAt || nowStamp();
     base.nextSeq = Number(raw.nextSeq) || 1;
     base.nextTaxiSeq = Number(raw.nextTaxiSeq) || 1;
     base.nextSessionSeq = Number(raw.nextSessionSeq) || 1;
     base.showSettlementsToViewers = Boolean(raw.showSettlementsToViewers);
+    base.showAccountsToViewers = Boolean(raw.showAccountsToViewers);
+    base.showLoginNamesList = Boolean(raw.showLoginNamesList);
     base.taxiDriveRate = Number(raw.taxiDriveRate) || 3000;
     if (Array.isArray(raw.users) && raw.users.length > 0) {
       base.users = raw.users.map(function (u, idx) {
         return {
-          id: u.id || ("u" + (idx + 1)),
-          name: String(u.name || ("Person" + (idx + 1))).trim(),
-          pin: String(u.pin || "1111").trim(),
+          id: sanitizeText(u.id || ("u" + (idx + 1)), 40),
+          name: sanitizeText(u.name || ("Person" + (idx + 1)), 40),
+          pin: sanitizeText(u.pin == null ? "" : u.pin, 32),
           isAdmin: Boolean(u.isAdmin),
           taxiRole: u.taxiRole || "none",
           active: u.active !== false
@@ -109,7 +147,6 @@
     return base;
   }
 
-  // Exact integer IQD distribution so sum of individual shares === total amount
   function computeShares(totalAmount, paidById, involvedIds) {
     var amt = Math.max(0, Math.round(Number(totalAmount) || 0));
     var cleanIds = [];
@@ -128,14 +165,10 @@
     }
     var base = Math.floor(amt / k);
     var rem = amt - base * k;
-
-    // Order remainder priority so payer absorbs +1 IQD rounding remainder first,
-    // keeping non-payers owing clean identical integers whenever possible.
     var priority = cleanIds.slice();
     if (paidById && seen[paidById]) {
       priority = [paidById].concat(cleanIds.filter(function (id) { return id !== paidById; }));
     }
-
     cleanIds.forEach(function (id) { shares[id] = base; });
     for (var i = 0; i < rem; i++) {
       shares[priority[i]] += 1;
@@ -147,7 +180,6 @@
     return Array.isArray(involvedIds) && involvedIds.length === 1 && involvedIds[0] !== paidById;
   }
 
-  // Apply an atomic action to state (mirrors Google Apps Script reducer)
   function applyAction(currentState, action) {
     var state = JSON.parse(JSON.stringify(normalizeState(currentState)));
     var p = action.payload || {};
@@ -155,31 +187,32 @@
     switch (action.type) {
       case "ADD_CALCULATION": {
         var amount = parseCleanInt(p.amount);
-        var involved = Array.isArray(p.involved) ? p.involved : [];
-        if (!p.paidBy || amount <= 0 || involved.length === 0) {
+        var desc = sanitizeText(p.description, 240);
+        var involved = Array.isArray(p.involved) ? p.involved.map(function (id) { return sanitizeText(id, 40); }) : [];
+        if (!p.paidBy || !desc || amount <= 0 || involved.length === 0) {
           throw new Error("Invalid calculation input.");
         }
-        var shares = computeShares(amount, p.paidBy, involved);
-        var directLoan = isCaseDLoan(p.paidBy, involved);
-        var calc = {
+        var paidByClean = sanitizeText(p.paidBy, 40);
+        var shares = computeShares(amount, paidByClean, involved);
+        var directLoan = isCaseDLoan(paidByClean, involved);
+        state.calculations.unshift({
           id: makeId("calc"),
           seq: state.nextSeq++,
           type: "expense",
-          date: p.date || todayISO(),
+          date: cleanDate(p.date),
           createdAt: nowStamp(),
-          description: String(p.description || "").trim(),
+          description: desc,
           amount: amount,
-          paidBy: p.paidBy,
+          paidBy: paidByClean,
           involved: involved,
           shares: shares,
           isDirectLoan: directLoan,
           approvalRequiredFrom: directLoan ? involved[0] : null,
-          status: directLoan ? "pending" : "approved", // pending | approved | rejected
+          status: directLoan ? "pending" : "approved",
           statusNote: "",
           approvedAt: directLoan ? null : nowStamp(),
-          reactions: {} // { ok: [userId...], seen: [...], check: [...] }
-        };
-        state.calculations.unshift(calc);
+          reactions: {}
+        });
         break;
       }
 
@@ -188,33 +221,31 @@
         if (idx === -1) throw new Error("Calculation not found.");
         var existing = state.calculations[idx];
         var newAmount = parseCleanInt(p.amount);
-        var newInvolved = Array.isArray(p.involved) ? p.involved : [];
-        if (!p.paidBy || newAmount <= 0 || newInvolved.length === 0) {
+        var newDesc = sanitizeText(p.description, 240);
+        var newPaidBy = sanitizeText(p.paidBy, 40);
+        var newInvolved = Array.isArray(p.involved) ? p.involved.map(function (id) { return sanitizeText(id, 40); }) : [];
+        if (!newPaidBy || !newDesc || newAmount <= 0 || newInvolved.length === 0) {
           throw new Error("Invalid calculation input.");
         }
-        var newShares = computeShares(newAmount, p.paidBy, newInvolved);
-        var newDirectLoan = isCaseDLoan(p.paidBy, newInvolved);
-
-        // Security rule: if Case D loan amount, payer, borrower, or description changes,
-        // require fresh approval from the borrower.
+        var newShares = computeShares(newAmount, newPaidBy, newInvolved);
+        var newDirectLoan = isCaseDLoan(newPaidBy, newInvolved);
         var needsFreshApproval = false;
         if (newDirectLoan) {
           var targetId = newInvolved[0];
           if (
             existing.status !== "approved" ||
             existing.amount !== newAmount ||
-            existing.paidBy !== p.paidBy ||
+            existing.paidBy !== newPaidBy ||
             existing.approvalRequiredFrom !== targetId ||
-            existing.description !== String(p.description || "").trim()
+            existing.description !== newDesc
           ) {
             needsFreshApproval = true;
           }
         }
-
-        existing.date = p.date || existing.date;
-        existing.description = String(p.description || "").trim();
+        existing.date = cleanDate(p.date || existing.date);
+        existing.description = newDesc;
         existing.amount = newAmount;
-        existing.paidBy = p.paidBy;
+        existing.paidBy = newPaidBy;
         existing.involved = newInvolved;
         existing.shares = newShares;
         existing.isDirectLoan = newDirectLoan;
@@ -242,60 +273,61 @@
         if (!loan || !loan.isDirectLoan) throw new Error("Loan record not found.");
         var targetUser = state.users.find(function (u) { return u.id === loan.approvalRequiredFrom; });
         if (!targetUser) throw new Error("Target user not found.");
-        if (String(p.pin || "").trim() !== String(targetUser.pin).trim()) {
+        // Only check locally if targetUser.pin is available locally (in Cloud Mode, server enforces PIN)
+        if (targetUser.pin && sanitizeText(p.pin, 32) !== sanitizeText(targetUser.pin, 32)) {
           var err = new Error("WRONG_PIN");
           err.code = "WRONG_PIN";
           throw err;
         }
         loan.status = p.decision === "reject" ? "rejected" : "approved";
-        loan.statusNote = String(p.note || "").trim();
+        loan.statusNote = sanitizeText(p.note, 200);
         loan.approvedAt = nowStamp();
         break;
       }
 
       case "ADD_REPAYMENT": {
         var repAmt = parseCleanInt(p.amount);
-        if (!p.fromUser || !p.toUser || p.fromUser === p.toUser || repAmt <= 0) {
+        var fromU = sanitizeText(p.fromUser, 40);
+        var toU = sanitizeText(p.toUser, 40);
+        if (!fromU || !toU || fromU === toU || repAmt <= 0) {
           throw new Error("Invalid payback details.");
         }
-        var rep = {
+        state.calculations.unshift({
           id: makeId("rep"),
           seq: state.nextSeq++,
           type: "repayment",
-          date: p.date || todayISO(),
+          date: cleanDate(p.date),
           createdAt: nowStamp(),
-          description: String(p.note || "").trim(),
+          description: sanitizeText(p.note, 200),
           amount: repAmt,
-          paidBy: p.fromUser,
-          paidTo: p.toUser,
-          involved: [p.toUser],
+          paidBy: fromU,
+          paidTo: toU,
+          involved: [toU],
           shares: {},
           isDirectLoan: false,
           status: "approved",
           reactions: {}
-        };
-        state.calculations.unshift(rep);
+        });
         break;
       }
 
       case "TOGGLE_REACTION": {
+        var allowedKeys = { ok: true, seen: true, check: true };
+        if (!allowedKeys[p.reactionKey]) break;
         var list = p.targetType === "taxi" ? state.taxiEntries : state.calculations;
         var item = list.find(function (x) { return x.id === p.targetId; });
-        if (!item || !p.userId || !p.reactionKey) break;
+        if (!item || !p.userId) break;
         if (!item.reactions || typeof item.reactions !== "object") item.reactions = {};
         if (!Array.isArray(item.reactions[p.reactionKey])) item.reactions[p.reactionKey] = [];
         var arr = item.reactions[p.reactionKey];
         var pos = arr.indexOf(p.userId);
-        if (pos === -1) {
-          arr.push(p.userId);
-        } else {
-          arr.splice(pos, 1);
-        }
+        if (pos === -1) arr.push(p.userId);
+        else arr.splice(pos, 1);
         break;
       }
 
       case "ADD_REPORT": {
-        var msg = String(p.message || "").trim();
+        var msg = sanitizeText(p.message, 500);
         if (!msg) throw new Error("Report message empty.");
         if (!p.targetId || (p.targetType !== "calculation" && p.targetType !== "taxi")) {
           throw new Error("Reports must be attached to a specific payment.");
@@ -304,11 +336,11 @@
           id: makeId("rep_issue"),
           createdAt: nowStamp(),
           date: todayISO(),
-          authorId: p.authorId || null,
-          targetType: p.targetType, // calculation | taxi
-          targetId: p.targetId,
-          targetSeq: p.targetSeq || null,
-          targetSummary: String(p.targetSummary || "").trim(),
+          authorId: sanitizeText(p.authorId, 40) || null,
+          targetType: p.targetType,
+          targetId: sanitizeText(p.targetId, 60),
+          targetSeq: Number(p.targetSeq) || null,
+          targetSummary: sanitizeText(p.targetSummary, 200),
           message: msg,
           resolved: false,
           resolvedAt: null
@@ -332,13 +364,13 @@
           id: makeId("tx_fare"),
           seq: state.nextTaxiSeq++,
           entryType: "fare",
-          date: p.date || todayISO(),
+          date: cleanDate(p.date),
           createdAt: nowStamp(),
-          userId: p.userId,
+          userId: sanitizeText(p.userId, 40),
           amount: fare,
           drives: 0,
           rate: 0,
-          note: String(p.note || "").trim(),
+          note: sanitizeText(p.note, 180),
           settledInPayoutId: null,
           reactions: {}
         });
@@ -346,20 +378,20 @@
       }
 
       case "ADD_TAXI_DRIVE": {
-        var drivesCount = Math.max(1, parseCleanInt(p.drives || 1));
+        var drivesCount = Math.min(500, Math.max(1, parseCleanInt(p.drives || 1)));
         var rate = parseCleanInt(p.rate || state.taxiDriveRate || 3000);
-        if (!p.userId || drivesCount <= 0) throw new Error("Invalid drive count.");
+        if (!p.userId || drivesCount <= 0 || rate <= 0) throw new Error("Invalid drive count.");
         state.taxiEntries.unshift({
           id: makeId("tx_drive"),
           seq: state.nextTaxiSeq++,
           entryType: "drive",
-          date: p.date || todayISO(),
+          date: cleanDate(p.date),
           createdAt: nowStamp(),
-          userId: p.userId,
+          userId: sanitizeText(p.userId, 40),
           drives: drivesCount,
           rate: rate,
           amount: drivesCount * rate,
-          note: String(p.note || "").trim(),
+          note: sanitizeText(p.note, 180),
           settledInPayoutId: null,
           reactions: {}
         });
@@ -369,11 +401,8 @@
       case "DELETE_TAXI_ENTRY": {
         var toDel = state.taxiEntries.find(function (t) { return t.id === p.id; });
         if (toDel && toDel.entryType === "payout") {
-          // Unsettle entries that were grouped into this payout if deleted
           state.taxiEntries.forEach(function (t) {
-            if (t.settledInPayoutId === toDel.id) {
-              t.settledInPayoutId = null;
-            }
+            if (t.settledInPayoutId === toDel.id) t.settledInPayoutId = null;
           });
         }
         state.taxiEntries = state.taxiEntries.filter(function (t) { return t.id !== p.id; });
@@ -399,9 +428,7 @@
           }
         });
         state.taxiEntries.forEach(function (t) {
-          if (!t.settledInPayoutId && t.entryType !== "payout") {
-            t.settledInPayoutId = payoutId;
-          }
+          if (!t.settledInPayoutId && t.entryType !== "payout") t.settledInPayoutId = payoutId;
         });
         state.taxiEntries.unshift({
           id: payoutId,
@@ -409,11 +436,11 @@
           entryType: "payout",
           date: todayISO(),
           createdAt: nowStamp(),
-          userId: p.adminId || null,
+          userId: sanitizeText(p.adminId, 40) || null,
           amount: summary.grandTotal,
           drives: summary.totalDrives,
           breakdown: breakdown,
-          note: String(p.note || "").trim(),
+          note: sanitizeText(p.note, 180),
           settledInPayoutId: payoutId,
           reactions: {}
         });
@@ -425,14 +452,22 @@
         break;
       }
 
+      case "SET_ACCOUNTS_VISIBILITY": {
+        state.showAccountsToViewers = Boolean(p.visible);
+        break;
+      }
+
+      case "SET_LOGIN_NAMES_VISIBILITY": {
+        state.showLoginNamesList = Boolean(p.visible);
+        break;
+      }
+
       case "ARCHIVE_SESSION_GAYALAKA": {
         if (!state.calculations || state.calculations.length === 0) {
           throw new Error("No payments in current session to archive.");
         }
-        var approvalMsg = String(p.message || "").trim();
-        if (!approvalMsg) {
-          throw new Error("Approval message is required.");
-        }
+        var approvalMsg = sanitizeText(p.message, 300);
+        if (!approvalMsg) throw new Error("Approval message is required.");
         var snapSummary = computeLedgerSummary(state);
         var totalSpend = 0;
         var countedItems = 0;
@@ -445,12 +480,12 @@
         var userSnapshot = {};
         state.users.forEach(function (u) { userSnapshot[u.id] = u.name; });
 
-        var sessionRecord = {
+        state.archivedSessions.unshift({
           id: makeId("sess"),
           seq: state.nextSessionSeq++,
           closedAt: nowStamp(),
           date: todayISO(),
-          closedBy: p.adminName || "Admin",
+          closedBy: sanitizeText(p.adminName || "Admin", 40),
           message: approvalMsg,
           totalSpend: totalSpend,
           paymentsCount: state.calculations.length,
@@ -477,13 +512,12 @@
               amount: d.amount
             };
           })
-        };
+        });
 
-        state.archivedSessions.unshift(sessionRecord);
-        // Clear active session calculations & resolve calculation reports
         state.calculations = [];
         state.nextSeq = 1;
         state.showSettlementsToViewers = false;
+        state.showAccountsToViewers = false;
         state.reports.forEach(function (r) {
           if (r.targetType === "calculation") {
             r.resolved = true;
@@ -499,9 +533,17 @@
       }
 
       case "ADD_USER": {
-        var newName = String(p.name || "").trim();
-        var newPin = String(p.pin || "").trim();
+        var newName = sanitizeText(p.name, 40);
+        var newPin = sanitizeText(p.pin, 32);
         if (!newName || !newPin) throw new Error("Name and password required.");
+        var dup = state.users.some(function (u) {
+          return u.active !== false && u.name.trim().toLowerCase() === newName.toLowerCase();
+        });
+        if (dup) {
+          var dupErr = new Error("DUPLICATE_NAME");
+          dupErr.code = "DUPLICATE_NAME";
+          throw dupErr;
+        }
         state.users.push({
           id: makeId("u"),
           name: newName,
@@ -516,14 +558,23 @@
       case "UPDATE_SINGLE_USER": {
         var uTarget = state.users.find(function (u) { return u.id === p.id; });
         if (!uTarget) throw new Error("User not found.");
-        var uName = String(p.name || "").trim();
-        var uPin = String(p.pin || "").trim();
+        var uName = sanitizeText(p.name, 40);
+        var uPin = sanitizeText(p.pin, 32);
         if (!uName || !uPin) throw new Error("Name and password required.");
-        // Prevent removing admin status from the last active admin
+        var dupEdit = state.users.some(function (u) {
+          return u.active !== false && u.id !== p.id && u.name.trim().toLowerCase() === uName.toLowerCase();
+        });
+        if (dupEdit) {
+          var dErr = new Error("DUPLICATE_NAME");
+          dErr.code = "DUPLICATE_NAME";
+          throw dErr;
+        }
         if (!p.isAdmin && uTarget.isAdmin) {
           var otherAdmins = state.users.filter(function (u) { return u.active !== false && u.isAdmin && u.id !== uTarget.id; });
           if (otherAdmins.length === 0) {
-            throw new Error("LAST_ADMIN");
+            var aErr = new Error("LAST_ADMIN");
+            aErr.code = "LAST_ADMIN";
+            throw aErr;
           }
         }
         uTarget.name = uName;
@@ -539,15 +590,16 @@
         var activeRemaining = state.users.filter(function (u) { return u.active !== false && u.id !== p.id; });
         if (activeRemaining.length === 0) throw new Error("Cannot remove all users.");
         var remainingAdmins = activeRemaining.filter(function (u) { return u.isAdmin; });
-        if (remainingAdmins.length === 0) throw new Error("LAST_ADMIN");
-
-        // If user is referenced by active calculations/taxi entries, soft-remove (active=false) so math stays intact; otherwise remove cleanly
+        if (remainingAdmins.length === 0) {
+          var lErr = new Error("LAST_ADMIN");
+          lErr.code = "LAST_ADMIN";
+          throw lErr;
+        }
         var isReferenced = state.calculations.some(function (c) {
           return c.paidBy === p.id || c.paidTo === p.id || (Array.isArray(c.involved) && c.involved.indexOf(p.id) !== -1);
         }) || state.taxiEntries.some(function (t) {
           return !t.settledInPayoutId && t.userId === p.id;
         });
-
         if (isReferenced) {
           remTarget.active = false;
           remTarget.isAdmin = false;
@@ -560,25 +612,6 @@
       case "SET_TAXI_RATE": {
         var newRate = parseCleanInt(p.rate);
         if (newRate > 0) state.taxiDriveRate = newRate;
-        break;
-      }
-
-      case "UPDATE_USERS": {
-        if (!Array.isArray(p.users) || p.users.length === 0) {
-          throw new Error("At least one user required.");
-        }
-        var hasAdmin = p.users.some(function (u) { return u.isAdmin && u.active !== false; });
-        if (!hasAdmin) p.users[0].isAdmin = true;
-        state.users = p.users.map(function (u, i) {
-          return {
-            id: u.id || makeId("u" + (i + 1)),
-            name: String(u.name || ("Person" + (i + 1))).trim(),
-            pin: String(u.pin || "1111").trim(),
-            isAdmin: Boolean(u.isAdmin),
-            taxiRole: u.taxiRole || "none",
-            active: u.active !== false
-          };
-        });
         break;
       }
 
@@ -595,14 +628,13 @@
     return state;
   }
 
-  // Compute all Individual Accounts & Pairwise "Who Owes Whom" balances
   function computeLedgerSummary(state) {
     var users = state.users || [];
     var userMap = {};
     var accounts = {};
-    var rawOwed = {};   // rawOwed[debtor][creditor] from counted expenses
-    var rawRepaid = {}; // rawRepaid[payer][receiver] from paybacks
-    var pairAudit = {}; // pairKey ("idA|idB" sorted) -> list of events
+    var rawOwed = {};
+    var rawRepaid = {};
+    var pairAudit = {};
 
     users.forEach(function (u) {
       userMap[u.id] = u;
@@ -622,7 +654,7 @@
 
     function ensureAccount(uid) {
       if (!accounts[uid]) {
-        var fallback = { id: uid, name: uid, pin: "0000", isAdmin: false, taxiRole: "none", active: false };
+        var fallback = { id: uid, name: uid, pin: "", isAdmin: false, taxiRole: "none", active: false };
         userMap[uid] = fallback;
         accounts[uid] = {
           user: fallback,
@@ -643,7 +675,6 @@
       return a < b ? (a + "|" + b) : (b + "|" + a);
     }
 
-    // Process calculations in chronological order for clean audit history
     var chron = (state.calculations || []).slice().reverse();
     var pendingLoans = [];
 
@@ -651,11 +682,9 @@
       if (c.type === "expense") {
         if (c.status === "pending") {
           pendingLoans.push(c);
-          return; // NOT COUNTED until approved!
+          return;
         }
-        if (c.status !== "approved") {
-          return; // Rejected items NOT COUNTED
-        }
+        if (c.status !== "approved") return;
         ensureAccount(c.paidBy);
         accounts[c.paidBy].paidOut += c.amount;
 
@@ -696,7 +725,7 @@
           date: c.date,
           kind: "repayment",
           description: c.description,
-          debtorId: c.paidTo,    // reverses prior debt: paidBy paid to paidTo
+          debtorId: c.paidTo,
           creditorId: c.paidBy,
           fromId: c.paidBy,
           toId: c.paidTo,
@@ -706,9 +735,8 @@
       }
     });
 
-    // Compute net pairwise debts for every unordered pair (a, b)
     var allIds = Object.keys(accounts);
-    var pairwiseDebts = []; // active non-zero pairs: { debtorId, creditorId, amount, audit }
+    var pairwiseDebts = [];
 
     for (var i = 0; i < allIds.length; i++) {
       for (var j = i + 1; j < allIds.length; j++) {
@@ -721,24 +749,12 @@
         var audit = (pairAudit[pk] || []).slice().reverse();
 
         if (netAtoB > 0) {
-          pairwiseDebts.push({
-            pairKey: pk,
-            debtorId: a,
-            creditorId: b,
-            amount: netAtoB,
-            audit: audit
-          });
+          pairwiseDebts.push({ pairKey: pk, debtorId: a, creditorId: b, amount: netAtoB, audit: audit });
           accounts[a].owesOthers += netAtoB;
           accounts[b].toReceive += netAtoB;
         } else if (netAtoB < 0) {
           var amt = Math.abs(netAtoB);
-          pairwiseDebts.push({
-            pairKey: pk,
-            debtorId: b,
-            creditorId: a,
-            amount: amt,
-            audit: audit
-          });
+          pairwiseDebts.push({ pairKey: pk, debtorId: b, creditorId: a, amount: amt, audit: audit });
           accounts[b].owesOthers += amt;
           accounts[a].toReceive += amt;
         }
@@ -761,7 +777,6 @@
     };
   }
 
-  // Compute separate Taxi Page balances (NOT distributed between payers!)
   function computeTaxiSummary(state) {
     var byUser = {};
     (state.users || []).forEach(function (u) {
@@ -826,13 +841,12 @@
     };
   }
 
-  // Local Storage & Cloud API Management
   function getCloudUrl() {
-    // Check URL query param ?api=... for automatic mobile setup
     try {
       var params = new URLSearchParams(window.location.search);
       var apiParam = params.get("api");
-      if (apiParam && /^https:\/\/script\.google\.com\//.test(apiParam)) {
+      // Strictly allow only official https://script.google.com/macros/s/.../exec endpoints
+      if (apiParam && /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(apiParam.trim())) {
         localStorage.setItem(CLOUD_URL_KEY, apiParam.trim());
         params.delete("api");
         var cleanQuery = params.toString();
@@ -842,24 +856,30 @@
     } catch (e) {}
 
     var saved = localStorage.getItem(CLOUD_URL_KEY);
-    if (saved && saved.trim()) return saved.trim();
+    if (saved && /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(saved.trim())) {
+      return saved.trim();
+    }
     var cfgUrl = window.PARE_CONFIG && window.PARE_CONFIG.CLOUD_API_URL;
     return cfgUrl ? String(cfgUrl).trim() : "";
   }
 
   function setCloudUrl(url) {
     var clean = String(url || "").trim();
-    if (clean) {
-      localStorage.setItem(CLOUD_URL_KEY, clean);
-    } else {
+    if (!clean) {
       localStorage.removeItem(CLOUD_URL_KEY);
+      return true;
     }
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(clean)) {
+      return false;
+    }
+    localStorage.setItem(CLOUD_URL_KEY, clean);
+    return true;
   }
 
   function loadLocalState() {
     try {
       var raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) return normalizeState(JSON.parse(raw));
+      if (raw) return normalizeState(safeJsonParse(raw));
     } catch (e) {}
     var initial = createInitialState();
     saveLocalState(initial);
@@ -872,7 +892,22 @@
     } catch (e) {}
   }
 
+  function loadPublicBoot() {
+    try {
+      var raw = localStorage.getItem(PUBLIC_BOOT_KEY);
+      if (raw) return safeJsonParse(raw);
+    } catch (e) {}
+    return { showLoginNamesList: false, loginUsers: [] };
+  }
+
+  function savePublicBoot(boot) {
+    try {
+      localStorage.setItem(PUBLIC_BOOT_KEY, JSON.stringify(boot));
+    } catch (e) {}
+  }
+
   var memoryState = loadLocalState();
+  var publicBoot = loadPublicBoot();
   var listeners = [];
   var syncInFlight = false;
 
@@ -889,24 +924,240 @@
     };
   }
 
+  function readRawSession() {
+    try {
+      var raw = sessionStorage.getItem(SESSION_KEY) || localStorage.getItem(SESSION_KEY);
+      if (!raw) return null;
+      return safeJsonParse(raw);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function writeRawSession(sessObj) {
+    var s = JSON.stringify(sessObj);
+    try { sessionStorage.setItem(SESSION_KEY, s); } catch (e) {}
+    try { localStorage.setItem(SESSION_KEY, s); } catch (e) {}
+  }
+
+  function getSessionUser() {
+    var parsed = readRawSession();
+    if (!parsed || !parsed.userId) return null;
+    var u = (memoryState.users || []).find(function (x) { return x.id === parsed.userId && x.active !== false; });
+    return u || null;
+  }
+
+  function logout() {
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (e) {}
+    try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+  }
+
+  function getPublicLoginConfig() {
+    var url = getCloudUrl();
+    if (url) {
+      return {
+        showLoginNamesList: Boolean(publicBoot.showLoginNamesList),
+        loginUsers: Array.isArray(publicBoot.loginUsers) ? publicBoot.loginUsers : []
+      };
+    }
+    var active = (memoryState.users || []).filter(function (u) { return u.active !== false; });
+    return {
+      showLoginNamesList: Boolean(memoryState.showLoginNamesList),
+      loginUsers: memoryState.showLoginNamesList
+        ? active.map(function (u) { return { id: u.id, name: u.name }; })
+        : []
+    };
+  }
+
+  // Case-insensitive first-name (or userId) + PIN login, cloud-verified when online
+  async function login(credentials) {
+    var typedName = sanitizeText(credentials && credentials.name, 40);
+    var userId = sanitizeText(credentials && credentials.userId, 40);
+    var pin = sanitizeText(credentials && credentials.pin, 32);
+
+    if ((!typedName && !userId) || !pin) {
+      return { ok: false, code: "EMPTY" };
+    }
+
+    var url = getCloudUrl();
+    if (url) {
+      syncInFlight = true;
+      notify();
+      try {
+        var res = await fetch(url, {
+          method: "POST",
+          redirect: "follow",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: {
+              type: "LOGIN",
+              payload: { name: typedName, userId: userId, pin: pin }
+            }
+          })
+        });
+        var data = safeJsonParse(await res.text());
+        if (!data || !data.ok) {
+          return { ok: false, code: (data && data.code) || "INVALID_CREDENTIALS" };
+        }
+        // V2 backend returns data.authUser; V1 fallback returns data.state directly
+        if (!data.authUser && data.state && Array.isArray(data.state.users)) {
+          if (Date.now() < localLockoutUntil) {
+            return { ok: false, code: "RATE_LIMITED" };
+          }
+          var v1Match = null;
+          if (typedName) {
+            var lowN = typedName.toLowerCase();
+            v1Match = data.state.users.find(function (x) {
+              return x.active !== false && String(x.name || "").trim().toLowerCase() === lowN;
+            });
+          } else if (userId) {
+            v1Match = data.state.users.find(function (x) {
+              return x.active !== false && x.id === userId;
+            });
+          }
+          if (!v1Match || sanitizeText(v1Match.pin, 32) !== pin) {
+            localFailedAttempts += 1;
+            if (localFailedAttempts >= 5) {
+              localLockoutUntil = Date.now() + 60000;
+              localFailedAttempts = 0;
+            }
+            return { ok: false, code: "INVALID_CREDENTIALS" };
+          }
+          localFailedAttempts = 0;
+          data.authUser = { id: v1Match.id, name: v1Match.name, isAdmin: Boolean(v1Match.isAdmin), taxiRole: v1Match.taxiRole || "none" };
+        }
+        memoryState = normalizeState(data.state);
+        saveLocalState(memoryState);
+        savePublicBoot({
+          showLoginNamesList: Boolean(memoryState.showLoginNamesList),
+          loginUsers: memoryState.showLoginNamesList
+            ? memoryState.users.filter(function (u) { return u.active !== false; }).map(function (u) { return { id: u.id, name: u.name }; })
+            : []
+        });
+        writeRawSession({
+          userId: data.authUser.id,
+          pin: pin,
+          loggedAt: nowStamp()
+        });
+        return { ok: true, user: getSessionUser() };
+      } catch (err) {
+        return { ok: false, code: "NETWORK_ERROR" };
+      } finally {
+        syncInFlight = false;
+        notify();
+      }
+    }
+
+    // Local-mode rate limiting against brute-force PIN guessing
+    if (Date.now() < localLockoutUntil) {
+      return { ok: false, code: "RATE_LIMITED" };
+    }
+
+    var matched = null;
+    if (typedName) {
+      var low = typedName.toLowerCase();
+      matched = (memoryState.users || []).find(function (x) {
+        return x.active !== false && x.name.trim().toLowerCase() === low;
+      });
+    } else if (userId) {
+      matched = (memoryState.users || []).find(function (x) {
+        return x.id === userId && x.active !== false;
+      });
+    }
+
+    if (!matched || sanitizeText(matched.pin, 32) !== pin) {
+      localFailedAttempts += 1;
+      if (localFailedAttempts >= 5) {
+        localLockoutUntil = Date.now() + 60000;
+        localFailedAttempts = 0;
+      }
+      return { ok: false, code: "INVALID_CREDENTIALS" };
+    }
+
+    localFailedAttempts = 0;
+    writeRawSession({ userId: matched.id, pin: pin, loggedAt: nowStamp() });
+    return { ok: true, user: matched };
+  }
+
   async function syncFromCloud() {
     var url = getCloudUrl();
     if (!url) return memoryState;
+    var rawSess = readRawSession();
+
     syncInFlight = true;
     notify();
     try {
-      var sep = url.indexOf("?") === -1 ? "?" : "&";
-      var res = await fetch(url + sep + "action=getState&t=" + Date.now(), {
-        method: "GET",
-        redirect: "follow"
+      if (!rawSess || !rawSess.userId || !rawSess.pin) {
+        // Unauthenticated bootstrap: fetch only public login settings (whether name list is shown)
+        var sep = url.indexOf("?") === -1 ? "?" : "&";
+        var bRes = await fetch(url + sep + "t=" + Date.now(), { method: "GET", redirect: "follow" });
+        var bData = safeJsonParse(await bRes.text());
+        if (bData && bData.ok) {
+          if (bData.publicBootstrap) {
+            publicBoot = {
+              showLoginNamesList: Boolean(bData.showLoginNamesList),
+              loginUsers: Array.isArray(bData.loginUsers) ? bData.loginUsers : []
+            };
+          } else if (bData.state) {
+            var stBoot = normalizeState(bData.state);
+            publicBoot = {
+              showLoginNamesList: Boolean(stBoot.showLoginNamesList),
+              loginUsers: stBoot.showLoginNamesList
+                ? stBoot.users.filter(function (u) { return u.active !== false; }).map(function (u) { return { id: u.id, name: u.name }; })
+                : []
+            };
+          }
+          savePublicBoot(publicBoot);
+        }
+        return memoryState;
+      }
+
+      // Authenticated state sync
+      var res = await fetch(url, {
+        method: "POST",
+        redirect: "follow",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          auth: { userId: rawSess.userId, pin: rawSess.pin },
+          action: { type: "GET_STATE" }
+        })
       });
-      var data = await res.json();
+      var data = safeJsonParse(await res.text());
       if (data && data.ok && data.state) {
+        // If connected to V1 backend that didn't recognize V2 visibility action, persist full state seamlessly
+        var isNewVisAction = action.type === "SET_ACCOUNTS_VISIBILITY" || action.type === "SET_LOGIN_NAMES_VISIBILITY";
+        if (
+          isNewVisAction &&
+          ((action.type === "SET_ACCOUNTS_VISIBILITY" && Boolean(data.state.showAccountsToViewers) !== Boolean(nextState.showAccountsToViewers)) ||
+           (action.type === "SET_LOGIN_NAMES_VISIBILITY" && Boolean(data.state.showLoginNamesList) !== Boolean(nextState.showLoginNamesList)))
+        ) {
+          var syncRes = await fetch(url, {
+            method: "POST",
+            redirect: "follow",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({
+              auth: rawSess ? { userId: rawSess.userId, pin: rawSess.pin } : null,
+              action: { type: "REPLACE_FULL_STATE", payload: { state: nextState } }
+            })
+          });
+          var syncData = safeJsonParse(await syncRes.text());
+          if (syncData && syncData.ok && syncData.state) data = syncData;
+        }
         memoryState = normalizeState(data.state);
         saveLocalState(memoryState);
+        publicBoot = {
+          showLoginNamesList: Boolean(memoryState.showLoginNamesList),
+          loginUsers: memoryState.showLoginNamesList
+            ? memoryState.users.filter(function (u) { return u.active !== false; }).map(function (u) { return { id: u.id, name: u.name }; })
+            : []
+        };
+        savePublicBoot(publicBoot);
+      } else if (data && data.code === "UNAUTHORIZED") {
+        // Password/PIN was changed by Admin -> sign out cleanly
+        logout();
       }
     } catch (err) {
-      console.warn("Cloud sync fetch failed, using cached state:", err);
+      console.warn("Cloud sync failed, using cached state.");
     } finally {
       syncInFlight = false;
       notify();
@@ -915,10 +1166,55 @@
   }
 
   async function dispatch(action) {
-    // Validate & apply locally first
+    var prevSnapshot = memoryState;
+    var rawSess = readRawSession();
+
     var nextState = applyAction(memoryState, action);
     memoryState = nextState;
     saveLocalState(memoryState);
+
+    // If current user updated their own PIN in Settings, keep session credential in sync!
+    if (action.type === "UPDATE_SINGLE_USER" && rawSess && action.payload && action.payload.id === rawSess.userId && action.payload.pin) {
+      var oldPinForAuth = rawSess.pin;
+      var updatedPin = sanitizeText(action.payload.pin, 32);
+      notify();
+
+      var cUrl = getCloudUrl();
+      if (!cUrl) {
+        writeRawSession({ userId: rawSess.userId, pin: updatedPin, loggedAt: nowStamp() });
+        return memoryState;
+      }
+
+      syncInFlight = true;
+      notify();
+      try {
+        var uRes = await fetch(cUrl, {
+          method: "POST",
+          redirect: "follow",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            auth: { userId: rawSess.userId, pin: oldPinForAuth },
+            action: action
+          })
+        });
+        var uData = safeJsonParse(await uRes.text());
+        if (!uData || !uData.ok) {
+          memoryState = prevSnapshot;
+          saveLocalState(memoryState);
+          var uErr = new Error((uData && uData.error) || "Cloud error");
+          uErr.code = (uData && uData.code) || "ERROR";
+          throw uErr;
+        }
+        writeRawSession({ userId: rawSess.userId, pin: updatedPin, loggedAt: nowStamp() });
+        memoryState = normalizeState(uData.state);
+        saveLocalState(memoryState);
+      } finally {
+        syncInFlight = false;
+        notify();
+      }
+      return memoryState;
+    }
+
     notify();
 
     var url = getCloudUrl();
@@ -927,52 +1223,59 @@
     syncInFlight = true;
     notify();
     try {
-      // Use text/plain to prevent CORS OPTIONS preflight rejection on Google Apps Script
       var res = await fetch(url, {
         method: "POST",
         redirect: "follow",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ action: action })
+        body: JSON.stringify({
+          auth: rawSess ? { userId: rawSess.userId, pin: rawSess.pin } : null,
+          action: action
+        })
       });
-      var data = await res.json();
+      var data = safeJsonParse(await res.text());
       if (data && data.ok && data.state) {
+        // If connected to V1 backend that didn't recognize V2 visibility action, persist full state seamlessly
+        var isNewVisAction = action.type === "SET_ACCOUNTS_VISIBILITY" || action.type === "SET_LOGIN_NAMES_VISIBILITY";
+        if (
+          isNewVisAction &&
+          ((action.type === "SET_ACCOUNTS_VISIBILITY" && Boolean(data.state.showAccountsToViewers) !== Boolean(nextState.showAccountsToViewers)) ||
+           (action.type === "SET_LOGIN_NAMES_VISIBILITY" && Boolean(data.state.showLoginNamesList) !== Boolean(nextState.showLoginNamesList)))
+        ) {
+          var syncRes = await fetch(url, {
+            method: "POST",
+            redirect: "follow",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({
+              auth: rawSess ? { userId: rawSess.userId, pin: rawSess.pin } : null,
+              action: { type: "REPLACE_FULL_STATE", payload: { state: nextState } }
+            })
+          });
+          var syncData = safeJsonParse(await syncRes.text());
+          if (syncData && syncData.ok && syncData.state) data = syncData;
+        }
         memoryState = normalizeState(data.state);
         saveLocalState(memoryState);
+        publicBoot = {
+          showLoginNamesList: Boolean(memoryState.showLoginNamesList),
+          loginUsers: memoryState.showLoginNamesList
+            ? memoryState.users.filter(function (u) { return u.active !== false; }).map(function (u) { return { id: u.id, name: u.name }; })
+            : []
+        };
+        savePublicBoot(publicBoot);
       } else if (data && !data.ok) {
-        throw new Error(data.error || "Cloud error");
+        // Roll back optimistic state on server rejection (e.g. wrong loan PIN!)
+        memoryState = prevSnapshot;
+        saveLocalState(memoryState);
+        if (data.code === "UNAUTHORIZED") logout();
+        var sErr = new Error(data.error || "Cloud error");
+        sErr.code = data.code || "ERROR";
+        throw sErr;
       }
     } finally {
       syncInFlight = false;
       notify();
     }
     return memoryState;
-  }
-
-  // Session & UI Preferences
-  function getSessionUser() {
-    try {
-      var raw = localStorage.getItem(SESSION_KEY);
-      if (!raw) return null;
-      var parsed = JSON.parse(raw);
-      var u = (memoryState.users || []).find(function (x) { return x.id === parsed.userId && x.active !== false; });
-      return u || null;
-    } catch (e) {
-      return null;
-    }
-  }
-
-  function loginWithPin(userId, pin) {
-    var u = (memoryState.users || []).find(function (x) { return x.id === userId && x.active !== false; });
-    if (!u) return { ok: false };
-    if (String(u.pin).trim() !== String(pin || "").trim()) {
-      return { ok: false };
-    }
-    localStorage.setItem(SESSION_KEY, JSON.stringify({ userId: u.id, loggedAt: nowStamp() }));
-    return { ok: true, user: u };
-  }
-
-  function logout() {
-    localStorage.removeItem(SESSION_KEY);
   }
 
   function getPrefs() {
@@ -984,7 +1287,7 @@
     try {
       var raw = localStorage.getItem(PREFS_KEY);
       if (raw) {
-        var p = JSON.parse(raw);
+        var p = safeJsonParse(raw);
         return {
           lang: p.lang === "ku" ? "ku" : (p.lang === "en" ? "en" : defaults.lang),
           theme: p.theme === "dark" ? "dark" : (p.theme === "light" ? "light" : defaults.theme)
@@ -1025,17 +1328,20 @@
     return str;
   }
 
+  // Strict HTML output encoding against XSS
   function escapeHtml(str) {
     return String(str == null ? "" : str)
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#39;");
+      .replace(/'/g, "&#39;")
+      .replace(/`/g, "&#96;");
   }
 
   window.PareStore = {
     todayISO: todayISO,
+    sanitizeText: sanitizeText,
     formatIQD: formatIQD,
     parseCleanInt: parseCleanInt,
     computeShares: computeShares,
@@ -1043,13 +1349,14 @@
     computeLedgerSummary: computeLedgerSummary,
     computeTaxiSummary: computeTaxiSummary,
     getState: function () { return memoryState; },
+    getPublicLoginConfig: getPublicLoginConfig,
     subscribe: subscribe,
     dispatch: dispatch,
     syncFromCloud: syncFromCloud,
     getCloudUrl: getCloudUrl,
     setCloudUrl: setCloudUrl,
     getSessionUser: getSessionUser,
-    loginWithPin: loginWithPin,
+    login: login,
     logout: logout,
     getPrefs: getPrefs,
     setPrefs: setPrefs,

@@ -1,15 +1,14 @@
 /* ==========================================================================
-   PARE - CONCISE BILINGUAL STRINGS (ENGLISH / SORANI KURDISH)
-   Minimal, uncluttered copy. Zero emojis.
+   MONEY / پارە - CONCISE BILINGUAL STRINGS (ENGLISH / SORANI KURDISH)
    ========================================================================== */
 
 window.PARE_I18N = {
   en: {
     dir: "ltr",
-    appName: "Pare",
-    taxiAppName: "Pare Taxi",
-    historyAppName: "Pare History",
-    settingsAppName: "Admin Settings",
+    appName: "Money",
+    taxiAppName: "Money",
+    historyAppName: "Money",
+    settingsAppName: "Money",
 
     // Navigation Tabs
     navLedger: "Payments",
@@ -24,22 +23,25 @@ window.PARE_I18N = {
     syncing: "Syncing...",
     modeLocal: "Local",
     modeCloud: "Online",
-    logoutBtn: "Switch",
+    logoutBtn: "Log out",
+    confirmLogout: "Are you sure you want to log out?",
 
     // Compact Top Summary
     yourNetLabel: "Your Balance",
     sessionTotalLabel: "Total Spend",
-    tapForDetails: "Tap any row for details",
 
-    // Login Gate
-    loginTitle: "Sign In",
-    loginSub: "Select your name and enter your password / PIN.",
-    selectUser: "Name",
+    // Login Gate (No default PIN hint; typed case-insensitive name by default)
+    loginTitle: "Money",
+    loginSub: "Enter your first name and password / PIN.",
+    loginSubSelect: "Select your first name and enter your password / PIN.",
+    selectUser: "First Name",
+    typeFirstNamePlaceholder: "Write your first name",
     enterPin: "Password / PIN",
-    pinPlaceholder: "Enter PIN",
-    enterBtn: "Enter",
-    wrongPin: "Wrong password / PIN.",
-    defaultPinHint: "Default PINs: Admin=1111, Person2=2222, Person3=3333, Person4=4444",
+    pinPlaceholder: "Enter password / PIN",
+    enterBtn: "Sign In",
+    wrongPin: "Invalid name or password / PIN.",
+    rateLimitedMsg: "Too many failed attempts. Please wait 1 minute.",
+    networkErrMsg: "Connection error. Please check your internet and try again.",
 
     // Roles
     roleAdmin: "Admin",
@@ -61,7 +63,7 @@ window.PARE_I18N = {
     confirmBtn: "Confirm",
     cancelBtn: "Cancel",
 
-    // Admin Entry Composer (Collapsible)
+    // Admin Entry Composer
     addPaymentToggle: "+ Add Payment",
     closeComposerBtn: "Close",
     editCalcTitle: "Edit Payment",
@@ -89,26 +91,24 @@ window.PARE_I18N = {
     caseSubsetText: "Split among {n}",
     caseDirectLoanText: "On {name} only (needs {name}'s approval)",
     caseMultiNoPayerText: "Split among {n} (excluding payer)",
-    owesWord: "owes",
-    ownShareWord: "own",
 
-    // Payments List (Primary Section)
+    // Payments List
     ledgerTitle: "Payments",
     noCalculations: "No payments in this session yet.",
     repaymentTag: "Payback",
     paidBackText: "{from} paid {to}",
-    paidByPrefix: "by",
     deleteBtn: "Delete",
     editBtn: "Edit",
     confirmDelete: "Delete this entry?",
     showAllRows: "All",
 
-    // Who Owes Whom (Hidden from viewers until Admin approves)
+    // Visibility Controls (Accounts & Who Owes Whom)
     settlementsTitle: "Who Owes Whom",
-    hiddenFromViewersTag: "Hidden from viewers",
-    visibleToAllTag: "Visible to everyone",
-    showToAllBtn: "Approve & Show to All",
-    hideFromAllBtn: "Hide from Viewers",
+    accountsTitle: "Accounts",
+    hiddenFromViewersTag: "Hidden",
+    visibleToAllTag: "Visible to all",
+    showToAllBtn: "Show to All",
+    hideFromAllBtn: "Hide",
     noDebts: "All balanced (0 IQD).",
     owesConnector: "owes",
     settleBtn: "Pay Back",
@@ -116,8 +116,6 @@ window.PARE_I18N = {
     settleFromTo: "{from} -> {to}",
     settleNotePlaceholder: "Note (optional)",
 
-    // Individual Accounts (Tap to expand details)
-    accountsTitle: "Accounts",
     colTotalPaid: "Paid Out",
     colTotalSpent: "Own Share",
     colToReceive: "Gets Back",
@@ -125,21 +123,21 @@ window.PARE_I18N = {
     settledTag: "0",
     filterPaymentsBtn: "Filter payments",
 
-    // گایەلەکە Session Closure & History Page
+    // گایەلەکە Session Closure (Red + Confirmation)
     gayalakaBtn: "گایەلەکە",
     gayalakaCardTitle: "Close & Archive Session",
-    gayalakaCardSub: "Saves all current payments into History for everyone and starts a fresh sheet.",
+    gayalakaCardSub: "Saves all current payments into History for everyone and resets this page.",
     gayalakaModalTitle: "گایەلەکە — Archive Session",
     gayalakaPromptLabel: "Admin approval message",
-    gayalakaPlaceholder: "e.g. All settled and approved for this week...",
+    gayalakaPlaceholder: "Write approval message...",
     gayalakaConfirmBtn: "Approve & Archive (گایەلەکە)",
+    gayalakaFinalConfirm: "Are you sure you want to confirm گایەلەکە, move all current payments to History, and clear this session?",
     errGayalakaEmpty: "There are no payments to archive yet.",
     errGayalakaMsg: "Please write an approval message.",
     toastGayalakaDone: "Session archived to History",
 
     historyPageTitle: "Archived Sessions",
-    noHistoryYet: "No archived sessions yet. Sessions appear here when Admin taps گایەلەکە.",
-    sessionLabel: "Session",
+    noHistoryYet: "No archived sessions yet.",
     approvedByLabel: "Approved by",
     paymentsWord: "payments",
     finalBalancesLabel: "Final Balances",
@@ -168,10 +166,18 @@ window.PARE_I18N = {
     toastSettled: "Payback saved",
     toastReported: "Report sent",
     toastResolved: "Resolved",
-    toastVisibilityOn: "Who Owes Whom is now visible to everyone",
-    toastVisibilityOff: "Who Owes Whom is now hidden from viewers",
+    toastVisibilityOn: "Now visible to everyone",
+    toastVisibilityOff: "Now hidden from viewers",
 
     // Dedicated Admin Settings Page
+    visibilitySettingsTitle: "Visibility & Sign-In Controls",
+    visAccountsLabel: "Show Accounts section to viewers",
+    visSettlementsLabel: "Show Who Owes Whom section to viewers",
+    visLoginListLabel: "Show name dropdown list on Sign-In page",
+    visLoginListHint: "When off, each user types their first name (not case-sensitive).",
+    stateOn: "ON",
+    stateOff: "OFF",
+
     usersManageTitle: "Users & Passwords",
     addUserToggleBtn: "+ Add User",
     saveUserBtn: "Save Changes",
@@ -179,7 +185,8 @@ window.PARE_I18N = {
     removeUserBtn: "Remove User",
     confirmRemoveUser: "Remove {name} from the system?",
     errLastAdmin: "At least one Admin must remain in the system.",
-    errNamePinReq: "Name and password / PIN are required.",
+    errDuplicateName: "That first name already exists (names are not case-sensitive).",
+    errNamePinReq: "First name and password / PIN are required.",
     colFirstName: "First Name",
     colPin: "Password / PIN",
     colRole: "Role",
@@ -189,10 +196,10 @@ window.PARE_I18N = {
     taxiRoleNone: "None",
     savedMsg: "Saved",
 
-    cloudTitle: "Google Drive Sync & Backup",
+    cloudTitle: "Cloud Database & Backup",
     cloudUrlLabel: "Google Script Web App URL",
     saveCloudBtn: "Save & Connect",
-    pushLocalToCloudBtn: "Upload Data to Drive",
+    pushLocalToCloudBtn: "Upload Data to Cloud",
     copyInviteBtn: "Copy Invite Link",
     inviteCopied: "Invite link copied",
     exportJsonBtn: "Export JSON",
@@ -233,9 +240,9 @@ window.PARE_I18N = {
   ku: {
     dir: "rtl",
     appName: "پارە",
-    taxiAppName: "تەکسی",
-    historyAppName: "مێژوو",
-    settingsAppName: "ڕێکخستنی ئەدمین",
+    taxiAppName: "پارە",
+    historyAppName: "پارە",
+    settingsAppName: "پارە",
 
     // Navigation Tabs
     navLedger: "حیسابات",
@@ -251,21 +258,24 @@ window.PARE_I18N = {
     modeLocal: "ناوخۆیی",
     modeCloud: "ئۆنلاین",
     logoutBtn: "چوونەدەر",
+    confirmLogout: "دڵنیایت دەتەوێت بچیتە دەرەوە؟",
 
     // Compact Top Summary
     yourNetLabel: "صافی تۆ",
     sessionTotalLabel: "کۆی خەرجی",
-    tapForDetails: "کلیک لە هەر دانەیەک بکە بۆ وردەکاری",
 
     // Login Gate
-    loginTitle: "چوونەژوورەوە",
-    loginSub: "ناوەکەت هەڵبژێرە و وشەی نهێنی (PIN) بنووسە.",
-    selectUser: "ناو",
+    loginTitle: "پارە",
+    loginSub: "ناوی یەکەمت بنووسە لەگەڵ وشەی نهێنی (PIN).",
+    loginSubSelect: "ناوەکەت هەڵبژێرە و وشەی نهێنی (PIN) بنووسە.",
+    selectUser: "ناوی یەکەم",
+    typeFirstNamePlaceholder: "ناوی خۆت بنووسە",
     enterPin: "وشەی نهێنی / PIN",
-    pinPlaceholder: "کۆد بنووسە",
+    pinPlaceholder: "وشەی نهێنی بنووسە",
     enterBtn: "چوونەژوورەوە",
-    wrongPin: "وشەی نهێنی هەڵەیە.",
-    defaultPinHint: "کۆدی سەرەتایی: Admin=1111, Person2=2222, Person3=3333, Person4=4444",
+    wrongPin: "ناو یان وشەی نهێنی هەڵەیە.",
+    rateLimitedMsg: "هەوڵی هەڵە زۆر درا. تکایە ١ خولەک چاوەڕێ بکە.",
+    networkErrMsg: "کێشەی پەیوەندی هەیە. دووبارە هەوڵبدەوە.",
 
     // Roles
     roleAdmin: "ئەدمین",
@@ -315,26 +325,24 @@ window.PARE_I18N = {
     caseSubsetText: "دابەش بەسەر {n} کەس",
     caseDirectLoanText: "تەنها لەسەر {name} (پێویستی بە پەسەندکردنە)",
     caseMultiNoPayerText: "دابەش بەسەر {n} کەس (بێ پارەدەر)",
-    owesWord: "قەرزاری",
-    ownShareWord: "خۆی",
 
-    // Payments List (Primary Section)
+    // Payments List
     ledgerTitle: "خەرجییەکان",
     noCalculations: "هیچ خەرجییەک تۆمار نەکراوە.",
     repaymentTag: "دانەوە",
     paidBackText: "{from} دایەوە بە {to}",
-    paidByPrefix: "لەلایەن",
     deleteBtn: "سڕینەوە",
     editBtn: "دەستکاری",
     confirmDelete: "ئەم تۆمارە بسڕێتەوە؟",
     showAllRows: "هەمووی",
 
-    // Who Owes Whom (Hidden until Admin approves)
+    // Visibility Controls (Accounts & Who Owes Whom)
     settlementsTitle: "کێ چەند قەرزارە",
-    hiddenFromViewersTag: "شاراوەیە لە بینەران",
+    accountsTitle: "هەژمارەکان",
+    hiddenFromViewersTag: "شاراوەیە",
     visibleToAllTag: "دیارە بۆ هەمووان",
-    showToAllBtn: "پەسەندکردن و پیشاندان بۆ هەمووان",
-    hideFromAllBtn: "شاردنەوە لە بینەران",
+    showToAllBtn: "پیشاندان بۆ هەمووان",
+    hideFromAllBtn: "شاردنەوە",
     noDebts: "کەس قەرزاری کەس نییە (0).",
     owesConnector: "قەرزاری",
     settleBtn: "دانەوە",
@@ -342,8 +350,6 @@ window.PARE_I18N = {
     settleFromTo: "{from} -> {to}",
     settleNotePlaceholder: "تێبینی (ئارەزوومەندانە)",
 
-    // Individual Accounts
-    accountsTitle: "هەژمارەکان",
     colTotalPaid: "پارەی دراو",
     colTotalSpent: "بەشی خۆی",
     colToReceive: "وەردەگرێتەوە",
@@ -351,21 +357,21 @@ window.PARE_I18N = {
     settledTag: "0",
     filterPaymentsBtn: "فلتەری خەرجییەکان",
 
-    // گایەلەکە Session Closure & History Page
+    // گایەلەکە Session Closure (Red + Confirmation)
     gayalakaBtn: "گایەلەکە",
     gayalakaCardTitle: "داخستن و هەڵگرتنی ئەم دەورەیە",
-    gayalakaCardSub: "هەموو خەرجییەکانی ئێستا دەچێتە بەشی مێژوو بۆ هەمووان و لاپەڕەی نوێ دەستپێدەکات.",
+    gayalakaCardSub: "هەموو خەرجییەکانی ئێستا دەچێتە بەشی مێژوو بۆ هەمووان و ئەم پەڕەیە سفر دەبێتەوە.",
     gayalakaModalTitle: "گایەلەکە — هەڵگرتن لە مێژوو",
     gayalakaPromptLabel: "نامەی پەسەندکردنی ئەدمین",
-    gayalakaPlaceholder: "بۆ نموونە: حیسابی ئەم مانگە پاکتاو کرا...",
+    gayalakaPlaceholder: "نامەی پەسەندکردن بنووسە...",
     gayalakaConfirmBtn: "پەسەندکردن و گایەلەکە",
+    gayalakaFinalConfirm: "دڵنیایت لە ئەنجامدانی گایەلەکە و ناردنی هەموو خەرجییەکانی ئێستا بۆ بەشی مێژوو؟",
     errGayalakaEmpty: "هیچ خەرجییەک نییە بۆ هەڵگرتن.",
     errGayalakaMsg: "تکایە نامەی پەسەندکردن بنووسە.",
     toastGayalakaDone: "خەرجییەکان لە مێژوو هەڵگیران",
 
     historyPageTitle: "مێژووی حیساباتەکان",
-    noHistoryYet: "هێشتا هیچ دەورەیەک هەڵنەگیراوە. کاتێک ئەدمین کلیک لە گایەلەکە دەکات لێرە دەردەکەوێت.",
-    sessionLabel: "دەورەی",
+    noHistoryYet: "هێشتا هیچ دەورەیەک هەڵنەگیراوە.",
     approvedByLabel: "پەسەندکرا لەلایەن",
     paymentsWord: "خەرجی",
     finalBalancesLabel: "پوختەی هەژمارەکان",
@@ -394,10 +400,18 @@ window.PARE_I18N = {
     toastSettled: "دانەوە تۆمارکرا",
     toastReported: "ڕاپۆرت نێردرا",
     toastResolved: "چارەسەرکرا",
-    toastVisibilityOn: "بەشی کێ چەند قەرزارە بۆ هەمووان پیشاندرا",
-    toastVisibilityOff: "بەشی کێ چەند قەرزارە لە بینەران شاردرایەوە",
+    toastVisibilityOn: "بۆ هەمووان پیشاندرا",
+    toastVisibilityOff: "لە بینەران شاردرایەوە",
 
     // Dedicated Admin Settings Page
+    visibilitySettingsTitle: "کۆنترۆڵی پیشاندان و چوونەژوورەوە",
+    visAccountsLabel: "پیشاندانی بەشی هەژمارەکان بۆ بینەران",
+    visSettlementsLabel: "پیشاندانی کێ چەند قەرزارە بۆ بینەران",
+    visLoginListLabel: "پیشاندانی لیستی ناوەکان لە پەڕەی چوونەژوورەوە",
+    visLoginListHint: "کاتێک کوژاوەتەوە، هەر کەسە ناوی یەکەمی خۆی دەنووسێت.",
+    stateOn: "کارایە",
+    stateOff: "شاراوەیە",
+
     usersManageTitle: "بەکارهێنەران و وشەی نهێنی",
     addUserToggleBtn: "+ زیادکردنی کەس",
     saveUserBtn: "پاشەکەوتکردن",
@@ -405,6 +419,7 @@ window.PARE_I18N = {
     removeUserBtn: "سڕینەوەی بەکارهێنەر",
     confirmRemoveUser: "دڵنیایت لە لابردنی {name}؟",
     errLastAdmin: "دەبێت لانیکەم یەک ئەدمین بمێنێتەوە.",
+    errDuplicateName: "ئەم ناوە پێشتر هەیە.",
     errNamePinReq: "ناو و وشەی نهێنی پێویستە.",
     colFirstName: "ناوی یەکەم",
     colPin: "وشەی نهێنی / PIN",
@@ -415,10 +430,10 @@ window.PARE_I18N = {
     taxiRoleNone: "نییە",
     savedMsg: "پاشەکەوت کرا",
 
-    cloudTitle: "گووگڵ درایڤ و باکئەپ",
+    cloudTitle: "داتابەیسی ئۆنلاین و باکئەپ",
     cloudUrlLabel: "لینکی Google Script Web App",
     saveCloudBtn: "پەیوەستکردن",
-    pushLocalToCloudBtn: "ناردنی داتا بۆ درایڤ",
+    pushLocalToCloudBtn: "ناردنی داتا بۆ ئۆنلاین",
     copyInviteBtn: "کۆپیکردنی لینکی بانگهێشت",
     inviteCopied: "لینک کۆپی کرا",
     exportJsonBtn: "داگرتنی باکئەپ",

@@ -97,7 +97,7 @@
         '<div class="taxi-hero-footer">' +
           '<div>' +
             '<span>' + S.escapeHtml(S.t("taxiRateLabel")) + '</span> ' +
-            '<strong style="color:#fbbf24;"><span class="num">' + S.escapeHtml(S.formatIQD(rate, true)) + '</span></strong>' +
+            '<strong style="color:var(--taxi-amber-bright);"><span class="num">' + S.escapeHtml(S.formatIQD(rate, true)) + '</span></strong>' +
           '</div>' +
           (isAdmin ? (
             '<div class="chip-row">' +
@@ -488,17 +488,11 @@
 
   appEl.addEventListener("submit", async function (e) {
     if (e.target && e.target.id === "pare-login-form") {
-      e.preventDefault();
-      var uid = document.getElementById("login-user-select").value;
-      var pin = document.getElementById("login-pin-input").value;
-      var res = S.loginWithPin(uid, pin);
-      if (!res.ok) {
-        loginError = S.t("wrongPin");
-        render(S.getState(), false);
-        return;
-      }
-      loginError = "";
-      render(S.getState(), false);
+      await UI.handleLoginSubmit(
+        e,
+        function (msg) { loginError = msg; },
+        function () { render(S.getState(), false); }
+      );
       return;
     }
 

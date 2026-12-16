@@ -103,13 +103,18 @@ html[data-theme="dark"] {
 }
 
 body.taxi-page {
-  --bg-glow: rgba(245, 158, 11, 0.12);
+  --bg-glow: rgba(245, 158, 11, 0.1);
   --taxi-amber: #d97706;
-  --taxi-amber-bright: #f59e0b;
-  --taxi-amber-soft: rgba(245, 158, 11, 0.14);
-  --taxi-amber-border: rgba(245, 158, 11, 0.32);
-  --taxi-hero-bg: linear-gradient(145deg, #131722 0%, #1c2232 100%);
-  --taxi-hero-fg: #f8fafc;
+  --taxi-amber-bright: #d97706;
+  --taxi-amber-soft: rgba(245, 158, 11, 0.12);
+  --taxi-amber-border: rgba(217, 119, 6, 0.28);
+  --taxi-hero-bg: #ffffff;
+  --taxi-hero-fg: #0f172a;
+  --taxi-hero-muted: #64748b;
+  --taxi-slot-bg: #f8fafc;
+  --taxi-slot-border: rgba(15, 23, 42, 0.08);
+  --taxi-footer-bg: #f8fafc;
+  --taxi-footer-border: rgba(15, 23, 42, 0.08);
 }
 
 html[data-theme="dark"] body.taxi-page {
@@ -118,7 +123,15 @@ html[data-theme="dark"] body.taxi-page {
   --surface-2: #171c26;
   --taxi-amber: #f59e0b;
   --taxi-amber-bright: #fbbf24;
+  --taxi-amber-soft: rgba(245, 158, 11, 0.14);
+  --taxi-amber-border: rgba(245, 158, 11, 0.32);
   --taxi-hero-bg: linear-gradient(145deg, #161b27 0%, #1e2435 100%);
+  --taxi-hero-fg: #f8fafc;
+  --taxi-hero-muted: #94a3b8;
+  --taxi-slot-bg: rgba(255, 255, 255, 0.06);
+  --taxi-slot-border: rgba(255, 255, 255, 0.1);
+  --taxi-footer-bg: rgba(0, 0, 0, 0.24);
+  --taxi-footer-border: rgba(255, 255, 255, 0.08);
 }
 
 *,
@@ -260,17 +273,34 @@ html[dir="ltr"] div.num.align-end {
 }
 
 .brand-mark {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
   background: var(--surface-invert);
   color: var(--fg-invert);
-  font-family: var(--font-mono);
-  font-weight: 800;
-  font-size: 12px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
+}
+
+.brand-mark svg,
+.login-logo svg {
+  display: block;
+}
+
+.btn-logout-red {
+  margin-inline-start: 14px;
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #dc2626;
+  font-weight: 700;
+}
+
+.btn-logout-red:hover {
+  background: #b91c1c;
+  border-color: #b91c1c;
+  color: #ffffff;
 }
 
 body.taxi-page .brand-mark {
@@ -540,8 +570,22 @@ button:active,
   border-color: var(--warn-border);
 }
 
-.btn-gayalaka {
+.btn-add-green {
   background: linear-gradient(135deg, #059669, #047857);
+  color: #ffffff;
+  border: none;
+  font-weight: 800;
+  box-shadow: 0 6px 18px rgba(5, 150, 105, 0.25);
+}
+
+.btn-add-green:hover {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+
+.btn-gayalaka {
+  background: linear-gradient(135deg, #dc2626, #be123c);
   color: #ffffff;
   border: none;
   font-weight: 800;
@@ -549,11 +593,11 @@ button:active,
   padding: 10px 20px;
   min-height: 42px;
   border-radius: 12px;
-  box-shadow: 0 6px 18px rgba(5, 150, 105, 0.28);
+  box-shadow: 0 6px 18px rgba(220, 38, 38, 0.28);
 }
 
 .btn-gayalaka:hover {
-  background: linear-gradient(135deg, #10b981, #059669);
+  background: linear-gradient(135deg, #ef4444, #dc2626);
   color: #ffffff;
   transform: translateY(-1px);
 }
@@ -1189,8 +1233,8 @@ textarea:focus {
   background: var(--taxi-hero-bg);
   color: var(--taxi-hero-fg);
   border-radius: var(--radius-xl);
-  border: 1px solid rgba(251, 191, 36, 0.25);
-  box-shadow: 0 14px 36px -10px rgba(15, 23, 42, 0.42);
+  border: 1px solid var(--taxi-amber-border);
+  box-shadow: var(--shadow-card), var(--inner-shine);
   margin-bottom: 14px;
   overflow: hidden;
 }
@@ -1216,7 +1260,7 @@ textarea:focus {
 
 .taxi-hero-stat-label {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--taxi-hero-muted);
   font-weight: 600;
 }
 
@@ -1224,12 +1268,12 @@ textarea:focus {
   font-size: 21px;
   font-weight: 800;
   margin-top: 3px;
-  color: #f8fafc;
+  color: var(--taxi-hero-fg);
 }
 
 .taxi-hero-stat-val.grand-amber {
   font-size: 27px;
-  color: #fbbf24;
+  color: var(--taxi-amber-bright);
 }
 
 .taxi-person-pills {
@@ -1246,8 +1290,8 @@ textarea:focus {
 }
 
 .taxi-person-slot {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--taxi-slot-bg);
+  border: 1px solid var(--taxi-slot-border);
   border-radius: 12px;
   padding: 10px 12px;
   display: flex;
@@ -1258,33 +1302,33 @@ textarea:focus {
 .taxi-slot-name {
   font-weight: 700;
   font-size: 13.5px;
-  color: #ffffff;
+  color: var(--taxi-hero-fg);
 }
 
 .taxi-slot-role {
   font-size: 11.5px;
-  color: #94a3b8;
+  color: var(--taxi-hero-muted);
   margin-top: 1px;
 }
 
 .taxi-slot-amt {
   font-size: 15px;
   font-weight: 800;
-  color: #fbbf24;
+  color: var(--taxi-amber-bright);
   margin-top: 6px;
 }
 
 .taxi-hero-footer {
   padding: 11px 18px;
-  background: rgba(0, 0, 0, 0.24);
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--taxi-footer-bg);
+  border-top: 1px solid var(--taxi-footer-border);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   font-size: 12.5px;
-  color: #cbd5e1;
+  color: var(--taxi-hero-muted);
 }
 
 .taxi-two-col {

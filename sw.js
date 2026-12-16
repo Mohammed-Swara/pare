@@ -3,7 +3,7 @@
    Network-first so live accounting sheets stay fresh, with offline fallback.
    ========================================================================== */
 
-var CACHE_NAME = "pare-pwa-v3";
+var CACHE_NAME = "pare-pwa-v4";
 var ASSETS = [
   "./",
   "./index.html",

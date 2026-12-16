@@ -206,19 +206,13 @@
     }
   });
 
-  appEl.addEventListener("submit", function (e) {
+  appEl.addEventListener("submit", async function (e) {
     if (e.target && e.target.id === "pare-login-form") {
-      e.preventDefault();
-      var uid = document.getElementById("login-user-select").value;
-      var pin = document.getElementById("login-pin-input").value;
-      var res = S.loginWithPin(uid, pin);
-      if (!res.ok) {
-        loginError = S.t("wrongPin");
-        render(S.getState(), false);
-        return;
-      }
-      loginError = "";
-      render(S.getState(), false);
+      await UI.handleLoginSubmit(
+        e,
+        function (msg) { loginError = msg; },
+        function () { render(S.getState(), false); }
+      );
     }
   });
 

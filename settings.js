@@ -1,8 +1,9 @@
 /* ==========================================================================
-   PARE - DEDICATED ADMIN SETTINGS PAGE
+   MONEY / پارە - DEDICATED ADMIN SETTINGS PAGE
+   - Toggle viewer visibility for Accounts, Who Owes Whom, and Sign-In Name List
    - Edit each user's First Name, Password/PIN, Role, and Taxi Role (tap user)
    - Add new users or Remove existing users
-   - Collapsible Google Drive Online Sync & Backup section
+   - Collapsible Cloud Database & Backup section
    ========================================================================== */
 
 (function () {
@@ -18,6 +19,41 @@
   var expandedUserId = null;
   var cloudSectionOpen = false;
 
+  function renderVisibilityControlsSection(state) {
+    var accOn = Boolean(state.showAccountsToViewers);
+    var setOn = Boolean(state.showSettlementsToViewers);
+    var listOn = Boolean(state.showLoginNamesList);
+
+    function toggleRow(labelKey, hintKey, isOn, actionName) {
+      return (
+        '<div class="tap-item">' +
+          '<div style="padding:13px 16px; display:flex; align-items:center; justify-content:space-between; gap:12px;">' +
+            '<div>' +
+              '<div class="tap-title">' + S.escapeHtml(S.t(labelKey)) + '</div>' +
+              (hintKey ? '<div class="tap-subtitle">' + S.escapeHtml(S.t(hintKey)) + '</div>' : '') +
+            '</div>' +
+            '<button type="button" class="btn-sm ' + (isOn ? "btn-pos" : "") + '" data-settings-action="' + actionName + '">' +
+              S.escapeHtml(isOn ? S.t("stateOn") : S.t("stateOff")) +
+            '</button>' +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    return (
+      '<section class="elevated-card stagger-1">' +
+        '<div class="card-head with-border">' +
+          '<h2 class="card-title">' + S.escapeHtml(S.t("visibilitySettingsTitle")) + '</h2>' +
+        '</div>' +
+        '<div class="tap-list">' +
+          toggleRow("visAccountsLabel", null, accOn, "toggle-vis-accounts") +
+          toggleRow("visSettlementsLabel", null, setOn, "toggle-vis-settlements") +
+          toggleRow("visLoginListLabel", "visLoginListHint", listOn, "toggle-vis-login-list") +
+        '</div>' +
+      '</section>'
+    );
+  }
+
   function renderAddUserDrawer() {
     if (!addDrawerOpen) return "";
     return (
@@ -26,11 +62,11 @@
           '<div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">' +
             '<div>' +
               '<label class="field-label" for="new-user-name">' + S.escapeHtml(S.t("colFirstName")) + '</label>' +
-              '<input id="new-user-name" type="text" required />' +
+              '<input id="new-user-name" type="text" maxlength="40" required />' +
             '</div>' +
             '<div>' +
               '<label class="field-label" for="new-user-pin">' + S.escapeHtml(S.t("colPin")) + '</label>' +
-              '<input id="new-user-pin" type="text" inputmode="numeric" class="num" placeholder="1234" required />' +
+              '<input id="new-user-pin" type="text" inputmode="numeric" maxlength="32" class="num" placeholder="1234" required />' +
             '</div>' +
           '</div>' +
           '<div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">' +
@@ -51,7 +87,7 @@
             '</div>' +
           '</div>' +
           '<div class="chip-row">' +
-            '<button type="submit" class="btn-primary">' + S.escapeHtml(S.t("createUserBtn")) + '</button>' +
+            '<button type="submit" class="btn-add-green">' + S.escapeHtml(S.t("createUserBtn")) + '</button>' +
             '<button type="button" data-settings-action="toggle-add-user">' + S.escapeHtml(S.t("cancelBtn")) + '</button>' +
           '</div>' +
         '</form>' +
@@ -78,11 +114,11 @@
                 '<div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">' +
                   '<div>' +
                     '<label class="field-label">' + S.escapeHtml(S.t("colFirstName")) + '</label>' +
-                    '<input type="text" name="name" value="' + S.escapeHtml(u.name) + '" required />' +
+                    '<input type="text" name="name" maxlength="40" value="' + S.escapeHtml(u.name) + '" required />' +
                   '</div>' +
                   '<div>' +
                     '<label class="field-label">' + S.escapeHtml(S.t("colPin")) + '</label>' +
-                    '<input type="text" inputmode="numeric" class="num" name="pin" value="' + S.escapeHtml(u.pin) + '" required />' +
+                    '<input type="text" inputmode="numeric" maxlength="32" class="num" name="pin" value="' + S.escapeHtml(u.pin) + '" required />' +
                   '</div>' +
                 '</div>' +
                 '<div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">' +
@@ -136,13 +172,13 @@
     }).join("");
 
     return (
-      '<section class="elevated-card stagger-1">' +
+      '<section class="elevated-card stagger-2">' +
         '<div class="card-head with-border">' +
           '<h1 class="card-title">' +
             S.escapeHtml(S.t("usersManageTitle")) +
             ' <span class="count-pill">' + activeUsers.length + '</span>' +
           '</h1>' +
-          '<button type="button" class="btn-sm ' + (addDrawerOpen ? "" : "btn-primary") + '" data-settings-action="toggle-add-user">' +
+          '<button type="button" class="btn-sm ' + (addDrawerOpen ? "" : "btn-add-green") + '" data-settings-action="toggle-add-user">' +
             S.escapeHtml(addDrawerOpen ? S.t("closeComposerBtn") : S.t("addUserToggleBtn")) +
           '</button>' +
         '</div>' +
@@ -181,7 +217,7 @@
     }
 
     return (
-      '<section class="elevated-card stagger-2">' +
+      '<section class="elevated-card stagger-3">' +
         '<div class="card-head clickable ' + (cloudSectionOpen ? "open" : "") + '" data-settings-action="toggle-cloud">' +
           '<h2 class="card-title">' + S.escapeHtml(S.t("cloudTitle")) + '</h2>' +
           '<span class="tap-chevron">&#9662;</span>' +
@@ -193,7 +229,7 @@
 
   function render(state, isSyncing) {
     S.applyDocumentPrefs();
-    document.title = S.t("settingsAppName");
+    document.title = S.t("appName");
 
     var sessionUser = S.getSessionUser();
     if (!sessionUser) {
@@ -211,6 +247,7 @@
     appEl.innerHTML =
       UI.renderTopbar("settings", isSyncing) +
       '<main class="container">' +
+        renderVisibilityControlsSection(state) +
         renderUsersSection(state) +
         renderCloudSyncSection() +
       '</main>';
@@ -226,7 +263,19 @@
     var act = btn.getAttribute("data-settings-action");
     var state = S.getState();
 
-    if (act === "toggle-add-user") {
+    if (act === "toggle-vis-accounts") {
+      var nextAcc = !state.showAccountsToViewers;
+      await S.dispatch({ type: "SET_ACCOUNTS_VISIBILITY", payload: { visible: nextAcc } });
+      UI.showToast(nextAcc ? S.t("toastVisibilityOn") : S.t("toastVisibilityOff"));
+    } else if (act === "toggle-vis-settlements") {
+      var nextSet = !state.showSettlementsToViewers;
+      await S.dispatch({ type: "SET_SETTLEMENTS_VISIBILITY", payload: { visible: nextSet } });
+      UI.showToast(nextSet ? S.t("toastVisibilityOn") : S.t("toastVisibilityOff"));
+    } else if (act === "toggle-vis-login-list") {
+      var nextList = !state.showLoginNamesList;
+      await S.dispatch({ type: "SET_LOGIN_NAMES_VISIBILITY", payload: { visible: nextList } });
+      UI.showToast(S.t("savedMsg"));
+    } else if (act === "toggle-add-user") {
       addDrawerOpen = !addDrawerOpen;
       settingsError = "";
       render(state, false);
@@ -250,7 +299,6 @@
         await S.dispatch({ type: "REMOVE_USER", payload: { id: remId } });
         expandedUserId = null;
         UI.showToast(S.t("toastDeleted"));
-        // If current logged-in admin removed themselves, ensure session refreshes
         if (!S.getSessionUser()) {
           render(S.getState(), false);
         }
@@ -286,24 +334,18 @@
       var blob = new Blob([JSON.stringify(S.getState(), null, 2)], { type: "application/json" });
       var a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = "pare-backup-" + S.todayISO() + ".json";
+      a.download = "money-backup-" + S.todayISO() + ".json";
       a.click();
     }
   });
 
   appEl.addEventListener("submit", async function (e) {
     if (e.target && e.target.id === "pare-login-form") {
-      e.preventDefault();
-      var uid = document.getElementById("login-user-select").value;
-      var pin = document.getElementById("login-pin-input").value;
-      var res = S.loginWithPin(uid, pin);
-      if (!res.ok) {
-        loginError = S.t("wrongPin");
-        render(S.getState(), false);
-        return;
-      }
-      loginError = "";
-      render(S.getState(), false);
+      await UI.handleLoginSubmit(
+        e,
+        function (msg) { loginError = msg; },
+        function () { render(S.getState(), false); }
+      );
       return;
     }
 
@@ -318,13 +360,19 @@
         render(S.getState(), false);
         return;
       }
-      settingsError = "";
-      addDrawerOpen = false;
-      await S.dispatch({
-        type: "ADD_USER",
-        payload: { name: name, pin: pinVal, isAdmin: isAdm, taxiRole: taxiRole }
-      });
-      UI.showToast(S.t("savedMsg"));
+      try {
+        settingsError = "";
+        addDrawerOpen = false;
+        await S.dispatch({
+          type: "ADD_USER",
+          payload: { name: name, pin: pinVal, isAdmin: isAdm, taxiRole: taxiRole }
+        });
+        UI.showToast(S.t("savedMsg"));
+      } catch (err) {
+        addDrawerOpen = true;
+        settingsError = (err && err.code === "DUPLICATE_NAME") ? S.t("errDuplicateName") : S.t("errNamePinReq");
+        render(S.getState(), false);
+      }
       return;
     }
 
@@ -350,7 +398,9 @@
         expandedUserId = null;
         UI.showToast(S.t("savedMsg"));
       } catch (err) {
-        settingsError = S.t("errLastAdmin");
+        settingsError = (err && err.code === "DUPLICATE_NAME")
+          ? S.t("errDuplicateName")
+          : S.t("errLastAdmin");
         render(S.getState(), false);
       }
     }
