@@ -1,0 +1,10 @@
+{
+  "name": "PARE Ledger & Taxi",
+  "short_name": "PARE",
+  "description": "Paper-sheet expense calculations and taxi tally system",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f4f2ec",
+  "theme_color": "#161616",
+  "orientation": "portrait-primary"
+}
