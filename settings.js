@@ -1,9 +1,10 @@
 /* ==========================================================================
-   MONEY / پارە - DEDICATED ADMIN SETTINGS PAGE
+   MONEY / پارە - DEDICATED ADMIN SETTINGS PAGE (V3)
+   - Approve or reject New User Requests (with Taxi role choice)
+   - Configure Admin Forgot-Password Recovery Key (SHA-256 hashed)
    - Toggle viewer visibility for Accounts, Who Owes Whom, and Sign-In Name List
-   - Edit each user's First Name, Password/PIN, Role, and Taxi Role (tap user)
-   - Add new users or Remove existing users
-   - Collapsible Cloud Database & Backup section
+   - Edit each user's First Name, Password/PIN, Profile Picture (<= 9 MB), Role
+   - Add or Remove users + Cloud Database & Backup
    ========================================================================== */
 
 (function () {
@@ -16,8 +17,55 @@
   var loginError = "";
   var settingsError = "";
   var addDrawerOpen = false;
+  var newUserAvatarDraft = "";
+  var editAvatarDrafts = {}; // userId -> dataUrl or ""
   var expandedUserId = null;
+  var recoverySectionOpen = false;
   var cloudSectionOpen = false;
+
+  function renderPendingRequestsSection(state) {
+    var pending = state.pendingUsers || [];
+    if (pending.length === 0) return "";
+
+    var rows = pending.map(function (pu) {
+      return (
+        '<div class="tap-item">' +
+          '<div style="padding:13px 16px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">' +
+            '<div style="display:flex; align-items:center; gap:10px;">' +
+              UI.renderUserAvatar(pu) +
+              '<strong>' + S.escapeHtml(pu.name) + '</strong>' +
+            '</div>' +
+            '<div class="chip-row">' +
+              '<select id="pending-taxi-role-' + S.escapeHtml(pu.id) + '" style="width:auto; min-height:30px; padding:4px 8px; font-size:12px;">' +
+                '<option value="none">' + S.escapeHtml(S.t("taxiRoleNone")) + '</option>' +
+                '<option value="payer">' + S.escapeHtml(S.t("taxiRolePayer")) + '</option>' +
+                '<option value="driver">' + S.escapeHtml(S.t("taxiRoleDriver")) + '</option>' +
+              '</select>' +
+              '<button type="button" class="btn-sm btn-pos" data-settings-action="approve-user-req" data-req-id="' + S.escapeHtml(pu.id) + '">' +
+                S.escapeHtml(S.t("approveUserBtn")) +
+              '</button>' +
+              '<button type="button" class="btn-sm btn-neg" data-settings-action="reject-user-req" data-req-id="' + S.escapeHtml(pu.id) + '">' +
+                S.escapeHtml(S.t("rejectUserBtn")) +
+              '</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    }).join("");
+
+    return (
+      '<section class="elevated-card alert-warn stagger-1">' +
+        '<div class="card-head with-border">' +
+          '<h2 class="card-title ink-warn">' +
+            '<span class="dot-indicator warn"></span>' +
+            S.escapeHtml(S.t("pendingUsersTitle")) +
+            ' <span class="count-pill">' + pending.length + '</span>' +
+          '</h2>' +
+        '</div>' +
+        '<div class="tap-list">' + rows + '</div>' +
+      '</section>'
+    );
+  }
 
   function renderVisibilityControlsSection(state) {
     var accOn = Boolean(state.showAccountsToViewers);
@@ -56,6 +104,10 @@
 
   function renderAddUserDrawer() {
     if (!addDrawerOpen) return "";
+    var preview = newUserAvatarDraft
+      ? '<img class="avatar-img lg" src="' + S.escapeHtml(newUserAvatarDraft) + '" alt="" />'
+      : '<span class="avatar-mono lg">+</span>';
+
     return (
       '<div class="card-body" style="border-bottom:1px solid var(--border-subtle); background:var(--surface-2);">' +
         '<form id="add-user-form" class="form-grid">' +
@@ -86,6 +138,19 @@
               '</select>' +
             '</div>' +
           '</div>' +
+          '<div>' +
+            '<label class="field-label">' + S.escapeHtml(S.t("profilePhotoLabel")) + '</label>' +
+            '<div class="avatar-picker-row">' +
+              preview +
+              '<label class="btn btn-sm" style="cursor:pointer;">' +
+                S.escapeHtml(S.t("uploadPhotoBtn")) +
+                '<input type="file" id="new-user-avatar-file" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden" />' +
+              '</label>' +
+              (newUserAvatarDraft
+                ? '<button type="button" class="btn-sm btn-ghost ink-neg" data-settings-action="clear-new-avatar">' + S.escapeHtml(S.t("removePhotoBtn")) + '</button>'
+                : '') +
+            '</div>' +
+          '</div>' +
           '<div class="chip-row">' +
             '<button type="submit" class="btn-add-green">' + S.escapeHtml(S.t("createUserBtn")) + '</button>' +
             '<button type="button" data-settings-action="toggle-add-user">' + S.escapeHtml(S.t("cancelBtn")) + '</button>' +
@@ -107,6 +172,9 @@
 
       var detailsHtml = "";
       if (isOpen) {
+        var curAv = editAvatarDrafts[u.id] !== undefined ? editAvatarDrafts[u.id] : (u.avatar || "");
+        var previewUser = { name: u.name, avatar: curAv };
+
         detailsHtml =
           '<div class="tap-details">' +
             '<div class="detail-surface">' +
@@ -138,6 +206,19 @@
                     '</select>' +
                   '</div>' +
                 '</div>' +
+                '<div>' +
+                  '<label class="field-label">' + S.escapeHtml(S.t("profilePhotoLabel")) + '</label>' +
+                  '<div class="avatar-picker-row">' +
+                    UI.renderUserAvatar(previewUser, "lg") +
+                    '<label class="btn btn-sm" style="cursor:pointer;">' +
+                      S.escapeHtml(S.t("uploadPhotoBtn")) +
+                      '<input type="file" class="edit-user-avatar-file hidden" data-user-id="' + S.escapeHtml(u.id) + '" accept="image/jpeg,image/png,image/webp,image/gif" />' +
+                    '</label>' +
+                    (curAv
+                      ? '<button type="button" class="btn-sm btn-ghost ink-neg" data-settings-action="clear-edit-avatar" data-user-id="' + S.escapeHtml(u.id) + '">' + S.escapeHtml(S.t("removePhotoBtn")) + '</button>'
+                      : '') +
+                  '</div>' +
+                '</div>' +
                 '<div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">' +
                   '<button type="submit" class="btn-primary">' + S.escapeHtml(S.t("saveUserBtn")) + '</button>' +
                   '<button type="button" class="btn-neg" data-settings-action="remove-user" data-user-id="' + S.escapeHtml(u.id) + '" data-user-name="' + S.escapeHtml(u.name) + '">' +
@@ -153,7 +234,7 @@
         '<div class="tap-item ' + (isOpen ? "open" : "") + '">' +
           '<div class="tap-row" data-settings-action="toggle-user" data-user-id="' + S.escapeHtml(u.id) + '">' +
             '<div class="tap-left">' +
-              '<span class="avatar-mono">' + S.escapeHtml(UI.initialLetter(u.name)) + '</span>' +
+              UI.renderUserAvatar(u) +
               '<div class="tap-title-group">' +
                 '<div class="tap-title">' +
                   S.escapeHtml(u.name) +
@@ -189,6 +270,41 @@
     );
   }
 
+  function renderAdminRecoverySection(state) {
+    var hasKey = Boolean(state.hasAdminRecovery || state.adminRecoveryHash);
+    var bodyHtml = "";
+    if (recoverySectionOpen) {
+      bodyHtml =
+        '<div class="card-body" style="border-top:1px solid var(--border-subtle);">' +
+          '<p class="card-sub" style="margin-top:0; margin-bottom:10px;">' + S.escapeHtml(S.t("adminRecoverySub")) + '</p>' +
+          '<form id="admin-recovery-setup-form" class="form-grid">' +
+            '<div>' +
+              '<label class="field-label" for="admin-recovery-key-input">' + S.escapeHtml(S.t("recoverKeyLabel")) + '</label>' +
+              '<input id="admin-recovery-key-input" type="password" autocomplete="new-password" maxlength="120" placeholder="' + S.escapeHtml(S.t("recoverKeyPlaceholder")) + '" required />' +
+            '</div>' +
+            '<div>' +
+              '<button type="submit" class="btn-primary">' + S.escapeHtml(S.t("saveRecoveryKeyBtn")) + '</button>' +
+            '</div>' +
+          '</form>' +
+        '</div>';
+    }
+
+    return (
+      '<section class="elevated-card stagger-3">' +
+        '<div class="card-head clickable ' + (recoverySectionOpen ? "open" : "") + '" data-settings-action="toggle-recovery">' +
+          '<h2 class="card-title">' +
+            S.escapeHtml(S.t("adminRecoverySectionTitle")) +
+            ' <span class="mini-badge ' + (hasKey ? "pos" : "warn") + '">' +
+              S.escapeHtml(hasKey ? S.t("recoveryStatusSet") : S.t("recoveryStatusUnset")) +
+            '</span>' +
+          '</h2>' +
+          '<span class="tap-chevron">&#9662;</span>' +
+        '</div>' +
+        bodyHtml +
+      '</section>'
+    );
+  }
+
   function renderCloudSyncSection() {
     var cloudUrl = S.getCloudUrl();
     var bodyHtml = "";
@@ -217,7 +333,7 @@
     }
 
     return (
-      '<section class="elevated-card stagger-3">' +
+      '<section class="elevated-card stagger-4">' +
         '<div class="card-head clickable ' + (cloudSectionOpen ? "open" : "") + '" data-settings-action="toggle-cloud">' +
           '<h2 class="card-title">' + S.escapeHtml(S.t("cloudTitle")) + '</h2>' +
           '<span class="tap-chevron">&#9662;</span>' +
@@ -247,10 +363,13 @@
     appEl.innerHTML =
       UI.renderTopbar("settings", isSyncing) +
       '<main class="container">' +
+        renderPendingRequestsSection(state) +
         renderVisibilityControlsSection(state) +
         renderUsersSection(state) +
+        renderAdminRecoverySection(state) +
         renderCloudSyncSection() +
-      '</main>';
+      '</main>' +
+      UI.renderCommonModal();
   }
 
   UI.bindCommonEvents(appEl, function () {
@@ -263,7 +382,23 @@
     var act = btn.getAttribute("data-settings-action");
     var state = S.getState();
 
-    if (act === "toggle-vis-accounts") {
+    if (act === "approve-user-req") {
+      var reqId = btn.getAttribute("data-req-id");
+      var selEl = document.getElementById("pending-taxi-role-" + reqId);
+      var tRole = selEl ? selEl.value : "none";
+      await S.dispatch({
+        type: "APPROVE_USER_REQUEST",
+        payload: { requestId: reqId, taxiRole: tRole }
+      });
+      UI.showToast(S.t("toastApproved"));
+    } else if (act === "reject-user-req") {
+      var rejId = btn.getAttribute("data-req-id");
+      await S.dispatch({
+        type: "REJECT_USER_REQUEST",
+        payload: { requestId: rejId }
+      });
+      UI.showToast(S.t("toastRejected"));
+    } else if (act === "toggle-vis-accounts") {
       var nextAcc = !state.showAccountsToViewers;
       await S.dispatch({ type: "SET_ACCOUNTS_VISIBILITY", payload: { visible: nextAcc } });
       UI.showToast(nextAcc ? S.t("toastVisibilityOn") : S.t("toastVisibilityOff"));
@@ -277,6 +412,7 @@
       UI.showToast(S.t("savedMsg"));
     } else if (act === "toggle-add-user") {
       addDrawerOpen = !addDrawerOpen;
+      newUserAvatarDraft = "";
       settingsError = "";
       render(state, false);
       if (addDrawerOpen) {
@@ -285,9 +421,17 @@
           if (inp) inp.focus();
         }, 30);
       }
+    } else if (act === "clear-new-avatar") {
+      newUserAvatarDraft = "";
+      render(state, false);
+    } else if (act === "clear-edit-avatar") {
+      var cuid = btn.getAttribute("data-user-id");
+      editAvatarDrafts[cuid] = "";
+      render(state, false);
     } else if (act === "toggle-user") {
       var uid = btn.getAttribute("data-user-id");
       expandedUserId = expandedUserId === uid ? null : uid;
+      delete editAvatarDrafts[uid];
       settingsError = "";
       render(state, false);
     } else if (act === "remove-user") {
@@ -306,6 +450,9 @@
         settingsError = S.t("errLastAdmin");
         render(S.getState(), false);
       }
+    } else if (act === "toggle-recovery") {
+      recoverySectionOpen = !recoverySectionOpen;
+      render(state, false);
     } else if (act === "toggle-cloud") {
       cloudSectionOpen = !cloudSectionOpen;
       render(state, false);
@@ -339,6 +486,53 @@
     }
   });
 
+  appEl.addEventListener("change", async function (e) {
+    if (e.target && e.target.id === "new-user-avatar-file") {
+      var nFile = e.target.files && e.target.files[0];
+      if (!nFile) return;
+      try {
+        settingsError = "";
+        newUserAvatarDraft = await S.processAvatarFile(nFile);
+        render(S.getState(), false);
+      } catch (err) {
+        settingsError = (err && err.code === "AVATAR_TOO_LARGE") ? S.t("errAvatarTooLarge") : S.t("errAvatarInvalid");
+        render(S.getState(), false);
+      }
+      return;
+    }
+
+    if (e.target && e.target.classList.contains("edit-user-avatar-file")) {
+      var eFile = e.target.files && e.target.files[0];
+      var tUid = e.target.getAttribute("data-user-id");
+      if (!eFile || !tUid) return;
+      try {
+        settingsError = "";
+        editAvatarDrafts[tUid] = await S.processAvatarFile(eFile);
+        render(S.getState(), false);
+      } catch (err) {
+        settingsError = (err && err.code === "AVATAR_TOO_LARGE") ? S.t("errAvatarTooLarge") : S.t("errAvatarInvalid");
+        render(S.getState(), false);
+      }
+      return;
+    }
+
+    if (e.target && e.target.id === "import-json-input") {
+      var file = e.target.files && e.target.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = async function () {
+        try {
+          var parsed = JSON.parse(String(reader.result));
+          await S.dispatch({ type: "REPLACE_FULL_STATE", payload: { state: parsed } });
+          UI.showToast(S.t("savedMsg"));
+        } catch (err) {
+          alert("Invalid JSON file.");
+        }
+      };
+      reader.readAsText(file);
+    }
+  });
+
   appEl.addEventListener("submit", async function (e) {
     if (e.target && e.target.id === "pare-login-form") {
       await UI.handleLoginSubmit(
@@ -346,6 +540,21 @@
         function (msg) { loginError = msg; },
         function () { render(S.getState(), false); }
       );
+      return;
+    }
+
+    if (e.target && e.target.id === "admin-recovery-setup-form") {
+      e.preventDefault();
+      var keyInput = document.getElementById("admin-recovery-key-input");
+      var secret = keyInput ? keyInput.value.trim() : "";
+      if (!secret) return;
+      var hashHex = await S.sha256Hex(secret);
+      recoverySectionOpen = false;
+      await S.dispatch({
+        type: "SET_ADMIN_RECOVERY_KEY",
+        payload: { recoveryHash: hashHex }
+      });
+      UI.showToast(S.t("savedMsg"));
       return;
     }
 
@@ -362,10 +571,12 @@
       }
       try {
         settingsError = "";
+        var avToSave = newUserAvatarDraft;
         addDrawerOpen = false;
+        newUserAvatarDraft = "";
         await S.dispatch({
           type: "ADD_USER",
-          payload: { name: name, pin: pinVal, isAdmin: isAdm, taxiRole: taxiRole }
+          payload: { name: name, pin: pinVal, isAdmin: isAdm, taxiRole: taxiRole, avatar: avToSave }
         });
         UI.showToast(S.t("savedMsg"));
       } catch (err) {
@@ -389,12 +600,15 @@
         render(S.getState(), false);
         return;
       }
+      var curUser = (S.getState().users || []).find(function (u) { return u.id === editUid; });
+      var finalAvatar = editAvatarDrafts[editUid] !== undefined ? editAvatarDrafts[editUid] : (curUser ? curUser.avatar : "");
       try {
         settingsError = "";
         await S.dispatch({
           type: "UPDATE_SINGLE_USER",
-          payload: { id: editUid, name: uName, pin: uPin, isAdmin: uAdm, taxiRole: uTaxi }
+          payload: { id: editUid, name: uName, pin: uPin, isAdmin: uAdm, taxiRole: uTaxi, avatar: finalAvatar }
         });
+        delete editAvatarDrafts[editUid];
         expandedUserId = null;
         UI.showToast(S.t("savedMsg"));
       } catch (err) {
@@ -403,24 +617,6 @@
           : S.t("errLastAdmin");
         render(S.getState(), false);
       }
-    }
-  });
-
-  appEl.addEventListener("change", function (e) {
-    if (e.target && e.target.id === "import-json-input") {
-      var file = e.target.files && e.target.files[0];
-      if (!file) return;
-      var reader = new FileReader();
-      reader.onload = async function () {
-        try {
-          var parsed = JSON.parse(String(reader.result));
-          await S.dispatch({ type: "REPLACE_FULL_STATE", payload: { state: parsed } });
-          UI.showToast(S.t("savedMsg"));
-        } catch (err) {
-          alert("Invalid JSON file.");
-        }
-      };
-      reader.readAsText(file);
     }
   });
 

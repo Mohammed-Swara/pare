@@ -1,10 +1,20 @@
 /* ==========================================================================
-   MONEY / پارە - SHARED SHELL (LOGO, NAV, CASE-INSENSITIVE LOGIN, REPORTS)
+   MONEY / پارە - SHARED SHELL (LOGO, LOGIN/SIGNUP/RECOVERY, AVATARS, REPORTS)
    ========================================================================== */
 
 (function () {
   var S = window.PareStore;
   var toastTimer = null;
+
+  // Auth screen mode: "login" | "request" | "recover"
+  var authViewMode = "login";
+  var authNoticeMsg = "";
+  var authErrorMsg = "";
+  var signupAvatarDraft = "";
+
+  // Own profile picture modal state
+  var ownAvatarModalOpen = false;
+  var ownAvatarError = "";
 
   var LOGO_SVG =
     '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -38,6 +48,15 @@
   function initialLetter(name) {
     var s = String(name || "?").trim();
     return s ? s.charAt(0).toUpperCase() : "?";
+  }
+
+  function renderUserAvatar(user, extraClass, monoStyle) {
+    var cls = extraClass ? (" " + extraClass) : "";
+    if (user && user.avatar && /^data:image\/(jpeg|jpg|png|webp);base64,/.test(user.avatar)) {
+      return '<img class="avatar-img' + cls + '" src="' + S.escapeHtml(user.avatar) + '" alt="" />';
+    }
+    var st = monoStyle ? (' style="' + monoStyle + '"') : "";
+    return '<span class="avatar-mono' + cls + '"' + st + '>' + S.escapeHtml(initialLetter(user && user.name)) + '</span>';
   }
 
   function renderTopbar(activePage, isSyncing) {
@@ -83,7 +102,89 @@
     );
   }
 
-  function renderLoginGate(state, loginError) {
+  function renderLoginGate(state, externalError) {
+    var errToShow = authErrorMsg || externalError || "";
+
+    // 1. Request New Account View (Requires Admin Approval)
+    if (authViewMode === "request") {
+      var previewAvatar = signupAvatarDraft
+        ? '<img class="avatar-img lg" src="' + S.escapeHtml(signupAvatarDraft) + '" alt="" />'
+        : '<span class="avatar-mono lg">+</span>';
+
+      return (
+        '<div class="login-wrap">' +
+          '<div class="login-card">' +
+            '<div class="login-hero">' +
+              '<div class="login-logo">' + LOGO_SVG_LG + '</div>' +
+              '<h1 class="card-title" style="justify-content:center; font-size:19px;">' + S.escapeHtml(S.t("requestAccountTitle")) + '</h1>' +
+              '<p class="card-sub">' + S.escapeHtml(S.t("requestAccountSub")) + '</p>' +
+            '</div>' +
+            '<div class="card-body">' +
+              (errToShow ? '<div class="error-msg">' + S.escapeHtml(errToShow) + '</div>' : '') +
+              (authNoticeMsg ? '<div class="success-msg">' + S.escapeHtml(authNoticeMsg) + '</div>' : '') +
+              '<form id="pare-request-user-form" class="form-grid">' +
+                '<div>' +
+                  '<label class="field-label" for="req-name-input">' + S.escapeHtml(S.t("colFirstName")) + '</label>' +
+                  '<input id="req-name-input" type="text" maxlength="40" placeholder="' + S.escapeHtml(S.t("typeFirstNamePlaceholder")) + '" required />' +
+                '</div>' +
+                '<div>' +
+                  '<label class="field-label" for="req-pin-input">' + S.escapeHtml(S.t("enterPin")) + '</label>' +
+                  '<input id="req-pin-input" type="password" inputmode="numeric" maxlength="32" class="amount-input-lg" placeholder="' + S.escapeHtml(S.t("pinPlaceholder")) + '" required />' +
+                '</div>' +
+                '<div>' +
+                  '<label class="field-label">' + S.escapeHtml(S.t("profilePhotoLabel")) + '</label>' +
+                  '<div class="avatar-picker-row">' +
+                    previewAvatar +
+                    '<label class="btn btn-sm" style="cursor:pointer;">' +
+                      S.escapeHtml(S.t("uploadPhotoBtn")) +
+                      '<input type="file" id="signup-avatar-file" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden" />' +
+                    '</label>' +
+                    (signupAvatarDraft ? '<button type="button" class="btn-sm btn-ghost ink-neg" data-common-action="clear-signup-avatar">' + S.escapeHtml(S.t("removePhotoBtn")) + '</button>' : '') +
+                  '</div>' +
+                '</div>' +
+                '<button type="submit" class="btn-add-green" style="width:100%; min-height:42px;">' + S.escapeHtml(S.t("submitRequestBtn")) + '</button>' +
+              '</form>' +
+              '<div class="login-links-row">' +
+                '<button type="button" class="link-btn" data-common-action="auth-mode" data-mode="login">' + S.escapeHtml(S.t("backToLoginLink")) + '</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    // 2. Forgot Admin Password / Recovery View
+    if (authViewMode === "recover") {
+      return (
+        '<div class="login-wrap">' +
+          '<div class="login-card">' +
+            '<div class="login-hero">' +
+              '<div class="login-logo">' + LOGO_SVG_LG + '</div>' +
+              '<h1 class="card-title" style="justify-content:center; font-size:19px;">' + S.escapeHtml(S.t("recoverAdminTitle")) + '</h1>' +
+            '</div>' +
+            '<div class="card-body">' +
+              (errToShow ? '<div class="error-msg">' + S.escapeHtml(errToShow) + '</div>' : '') +
+              '<form id="pare-recover-admin-form" class="form-grid">' +
+                '<div>' +
+                  '<label class="field-label" for="recover-key-input">' + S.escapeHtml(S.t("recoverKeyLabel")) + '</label>' +
+                  '<input id="recover-key-input" type="password" autocomplete="off" maxlength="120" placeholder="' + S.escapeHtml(S.t("recoverKeyPlaceholder")) + '" required />' +
+                '</div>' +
+                '<div>' +
+                  '<label class="field-label" for="recover-new-pin">' + S.escapeHtml(S.t("newAdminPinLabel")) + '</label>' +
+                  '<input id="recover-new-pin" type="password" inputmode="numeric" autocomplete="new-password" maxlength="32" class="amount-input-lg" placeholder="' + S.escapeHtml(S.t("pinPlaceholder")) + '" required />' +
+                '</div>' +
+                '<button type="submit" class="btn-primary" style="width:100%; min-height:42px;">' + S.escapeHtml(S.t("resetPinBtn")) + '</button>' +
+              '</form>' +
+              '<div class="login-links-row">' +
+                '<button type="button" class="link-btn" data-common-action="auth-mode" data-mode="login">' + S.escapeHtml(S.t("backToLoginLink")) + '</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    }
+
+    // 3. Standard Sign-In View
     var pubCfg = S.getPublicLoginConfig();
     var showDropdown = Boolean(pubCfg.showLoginNamesList) && pubCfg.loginUsers && pubCfg.loginUsers.length > 0;
 
@@ -114,7 +215,8 @@
             '<p class="card-sub">' + S.escapeHtml(S.t(showDropdown ? "loginSubSelect" : "loginSub")) + '</p>' +
           '</div>' +
           '<div class="card-body">' +
-            (loginError ? '<div class="error-msg">' + S.escapeHtml(loginError) + '</div>' : '') +
+            (errToShow ? '<div class="error-msg">' + S.escapeHtml(errToShow) + '</div>' : '') +
+            (authNoticeMsg ? '<div class="success-msg">' + S.escapeHtml(authNoticeMsg) + '</div>' : '') +
             '<form id="pare-login-form" class="form-grid">' +
               nameFieldHtml +
               '<div>' +
@@ -123,6 +225,10 @@
               '</div>' +
               '<button type="submit" class="btn-primary" style="width:100%; min-height:42px;">' + S.escapeHtml(S.t("enterBtn")) + '</button>' +
             '</form>' +
+            '<div class="login-links-row">' +
+              '<button type="button" class="link-btn" data-common-action="auth-mode" data-mode="request">' + S.escapeHtml(S.t("requestAccountLink")) + '</button>' +
+              '<button type="button" class="link-btn" data-common-action="auth-mode" data-mode="recover">' + S.escapeHtml(S.t("forgotAdminLink")) + '</button>' +
+            '</div>' +
           '</div>' +
         '</div>' +
       '</div>'
@@ -131,6 +237,8 @@
 
   async function handleLoginSubmit(e, setErrorFn, rerenderFn) {
     e.preventDefault();
+    authNoticeMsg = "";
+    authErrorMsg = "";
     var nameEl = document.getElementById("login-name-input");
     var selectEl = document.getElementById("login-user-select");
     var pinEl = document.getElementById("login-pin-input");
@@ -141,13 +249,15 @@
 
     var res = await S.login({ name: typedName, userId: userId, pin: pin });
     if (!res.ok) {
-      if (res.code === "RATE_LIMITED") {
-        setErrorFn(S.t("rateLimitedMsg"));
+      var msg = S.t("wrongPin");
+      if (res.code === "ACCOUNT_PENDING_APPROVAL") {
+        msg = S.t("accountPendingMsg");
+      } else if (res.code === "RATE_LIMITED") {
+        msg = S.t("rateLimitedMsg");
       } else if (res.code === "NETWORK_ERROR") {
-        setErrorFn(S.t("networkErrMsg"));
-      } else {
-        setErrorFn(S.t("wrongPin"));
+        msg = S.t("networkErrMsg");
       }
+      setErrorFn(msg);
       rerenderFn();
       return false;
     }
@@ -288,6 +398,36 @@
   var activeReportModal = null;
 
   function renderCommonModal() {
+    var sessionUser = S.getSessionUser();
+
+    if (ownAvatarModalOpen && sessionUser) {
+      return (
+        '<div class="modal-backdrop" id="common-modal-backdrop">' +
+          '<div class="modal-sheet">' +
+            '<div class="card-head with-border">' +
+              '<h2 class="card-title">' + S.escapeHtml(S.t("profilePhotoLabel")) + '</h2>' +
+              '<button type="button" class="btn-sm btn-ghost" data-common-action="close-modal">' + S.escapeHtml(S.t("cancelBtn")) + '</button>' +
+            '</div>' +
+            '<div class="card-body">' +
+              (ownAvatarError ? '<div class="error-msg">' + S.escapeHtml(ownAvatarError) + '</div>' : '') +
+              '<div class="avatar-picker-row" style="margin-bottom:14px;">' +
+                renderUserAvatar(sessionUser, "lg") +
+                '<div class="chip-row">' +
+                  '<label class="btn btn-primary" style="cursor:pointer;">' +
+                    S.escapeHtml(S.t("uploadPhotoBtn")) +
+                    '<input type="file" id="own-avatar-file-input" accept="image/jpeg,image/png,image/webp,image/gif" class="hidden" />' +
+                  '</label>' +
+                  (sessionUser.avatar
+                    ? '<button type="button" class="btn-neg" data-common-action="remove-own-avatar">' + S.escapeHtml(S.t("removePhotoBtn")) + '</button>'
+                    : '') +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    }
+
     if (!activeReportModal || !activeReportModal.targetId) return "";
     var refHeader = "#" + (activeReportModal.targetSeq || "?") +
       (activeReportModal.targetSummary ? " · " + activeReportModal.targetSummary : "");
@@ -327,6 +467,8 @@
     rootEl.addEventListener("click", async function (e) {
       if (e.target && e.target.id === "common-modal-backdrop") {
         activeReportModal = null;
+        ownAvatarModalOpen = false;
+        ownAvatarError = "";
         rerenderCallback();
         return;
       }
@@ -349,13 +491,39 @@
       } else if (act === "logout") {
         if (!window.confirm(S.t("confirmLogout"))) return;
         S.logout();
+        authViewMode = "login";
+        authNoticeMsg = "";
+        authErrorMsg = "";
         activeReportModal = null;
+        ownAvatarModalOpen = false;
         rerenderCallback();
+      } else if (act === "auth-mode") {
+        authViewMode = btn.getAttribute("data-mode") || "login";
+        authErrorMsg = "";
+        authNoticeMsg = "";
+        rerenderCallback();
+      } else if (act === "clear-signup-avatar") {
+        signupAvatarDraft = "";
+        rerenderCallback();
+      } else if (act === "open-own-avatar") {
+        ownAvatarError = "";
+        ownAvatarModalOpen = true;
+        rerenderCallback();
+      } else if (act === "remove-own-avatar") {
+        if (!sessionUser) return;
+        ownAvatarModalOpen = false;
+        await S.dispatch({
+          type: "UPDATE_OWN_AVATAR",
+          payload: { userId: sessionUser.id, avatar: "" }
+        });
+        showToast(S.t("savedMsg"));
       } else if (act === "toggle-reports-strip") {
         reportsStripOpen = !reportsStripOpen;
         rerenderCallback();
       } else if (act === "close-modal") {
         activeReportModal = null;
+        ownAvatarModalOpen = false;
+        ownAvatarError = "";
         rerenderCallback();
       } else if (act === "react") {
         if (!sessionUser) return;
@@ -402,7 +570,76 @@
       }
     });
 
+    rootEl.addEventListener("change", async function (e) {
+      if (e.target && e.target.id === "signup-avatar-file") {
+        var file = e.target.files && e.target.files[0];
+        if (!file) return;
+        try {
+          authErrorMsg = "";
+          signupAvatarDraft = await S.processAvatarFile(file);
+          rerenderCallback();
+        } catch (err) {
+          authErrorMsg = (err && err.code === "AVATAR_TOO_LARGE") ? S.t("errAvatarTooLarge") : S.t("errAvatarInvalid");
+          rerenderCallback();
+        }
+      } else if (e.target && e.target.id === "own-avatar-file-input") {
+        var oFile = e.target.files && e.target.files[0];
+        var sUser = S.getSessionUser();
+        if (!oFile || !sUser) return;
+        try {
+          ownAvatarError = "";
+          var dataUrl = await S.processAvatarFile(oFile);
+          ownAvatarModalOpen = false;
+          await S.dispatch({
+            type: "UPDATE_OWN_AVATAR",
+            payload: { userId: sUser.id, avatar: dataUrl }
+          });
+          showToast(S.t("savedMsg"));
+        } catch (err) {
+          ownAvatarError = (err && err.code === "AVATAR_TOO_LARGE") ? S.t("errAvatarTooLarge") : S.t("errAvatarInvalid");
+          rerenderCallback();
+        }
+      }
+    });
+
     rootEl.addEventListener("submit", async function (e) {
+      if (e.target && e.target.id === "pare-request-user-form") {
+        e.preventDefault();
+        var rName = document.getElementById("req-name-input").value.trim();
+        var rPin = document.getElementById("req-pin-input").value.trim();
+        var res = await S.requestNewUser({ name: rName, pin: rPin, avatar: signupAvatarDraft });
+        if (!res.ok) {
+          authErrorMsg = res.code === "DUPLICATE_NAME" ? S.t("errDuplicateName") : S.t("errNamePinReq");
+          rerenderCallback();
+          return;
+        }
+        signupAvatarDraft = "";
+        authErrorMsg = "";
+        authViewMode = "login";
+        authNoticeMsg = S.t("requestSentMsg");
+        rerenderCallback();
+        return;
+      }
+
+      if (e.target && e.target.id === "pare-recover-admin-form") {
+        e.preventDefault();
+        var rKey = document.getElementById("recover-key-input").value;
+        var nPin = document.getElementById("recover-new-pin").value.trim();
+        var recRes = await S.recoverAdminPin({ recoveryKey: rKey, newPin: nPin });
+        if (!recRes.ok) {
+          if (recRes.code === "RECOVERY_NOT_SET") authErrorMsg = S.t("errRecoveryNotSet");
+          else if (recRes.code === "RATE_LIMITED") authErrorMsg = S.t("rateLimitedMsg");
+          else authErrorMsg = S.t("errWrongRecoveryKey");
+          rerenderCallback();
+          return;
+        }
+        authErrorMsg = "";
+        authViewMode = "login";
+        authNoticeMsg = S.t("recoverySuccessMsg");
+        rerenderCallback();
+        return;
+      }
+
       if (e.target && e.target.id === "common-report-form") {
         e.preventDefault();
         var ta = document.getElementById("report-message-input");
@@ -436,6 +673,7 @@
   window.PareUI = {
     showToast: showToast,
     initialLetter: initialLetter,
+    renderUserAvatar: renderUserAvatar,
     renderTopbar: renderTopbar,
     renderLoginGate: renderLoginGate,
     handleLoginSubmit: handleLoginSubmit,

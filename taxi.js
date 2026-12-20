@@ -118,7 +118,7 @@
         '<div class="tally-card">' +
           '<div class="tally-top-row">' +
             '<div class="tally-person">' +
-              '<span class="avatar-mono">' + S.escapeHtml(UI.initialLetter(slot.user.name)) + '</span>' +
+              UI.renderUserAvatar(slot.user) +
               '<span>' + S.escapeHtml(slot.user.name) + '</span>' +
             '</div>' +
           '</div>' +
@@ -205,7 +205,7 @@
           '<div>' +
             '<div class="tally-top-row">' +
               '<div class="tally-person">' +
-                '<span class="avatar-mono" style="background:var(--taxi-amber-soft); color:var(--taxi-amber);">' + S.escapeHtml(UI.initialLetter(slot.user.name)) + '</span>' +
+                UI.renderUserAvatar(slot.user, "", "background:var(--taxi-amber-soft); color:var(--taxi-amber);") +
                 '<span>' + S.escapeHtml(slot.user.name) + '</span>' +
               '</div>' +
             '</div>' +

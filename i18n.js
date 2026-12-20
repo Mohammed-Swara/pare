@@ -42,6 +42,32 @@ window.PARE_I18N = {
     wrongPin: "Invalid name or password / PIN.",
     rateLimitedMsg: "Too many failed attempts. Please wait 1 minute.",
     networkErrMsg: "Connection error. Please check your internet and try again.",
+    accountPendingMsg: "Your account is waiting for Admin approval.",
+
+    // Self-Registration Request & Admin Forgot Password
+    requestAccountLink: "Request New Account",
+    forgotAdminLink: "Forgot Admin Password?",
+    backToLoginLink: "Back to Sign In",
+    requestAccountTitle: "Request Account",
+    requestAccountSub: "Your account opens once the Admin approves it.",
+    submitRequestBtn: "Send Request",
+    requestSentMsg: "Request sent! You can sign in once Admin approves your account.",
+    recoverAdminTitle: "Reset Admin Password",
+    recoverKeyLabel: "Admin Recovery Key",
+    recoverKeyPlaceholder: "Enter your secret recovery key",
+    newAdminPinLabel: "New Admin Password / PIN",
+    resetPinBtn: "Reset Password",
+    errRecoveryNotSet: "Recovery key not set yet. (Emergency reset: run EMERGENCY_RESET_ADMIN_PIN_TO_1111 in Google Apps Script).",
+    errWrongRecoveryKey: "Incorrect recovery key.",
+    recoverySuccessMsg: "Admin password updated! Sign in with your new password.",
+
+    // Profile Pictures (Max 9 MB)
+    profilePhotoLabel: "Profile Picture (Max 9 MB)",
+    uploadPhotoBtn: "Choose Photo",
+    changeOwnPhotoBtn: "Photo",
+    removePhotoBtn: "Remove",
+    errAvatarTooLarge: "Image is too large. Maximum size is 9 MB.",
+    errAvatarInvalid: "Please choose a valid image (JPG, PNG, or WebP).",
 
     // Roles
     roleAdmin: "Admin",
@@ -178,6 +204,16 @@ window.PARE_I18N = {
     stateOn: "ON",
     stateOff: "OFF",
 
+    pendingUsersTitle: "New User Requests",
+    approveUserBtn: "Approve",
+    rejectUserBtn: "Reject",
+
+    adminRecoverySectionTitle: "Admin Password Recovery",
+    adminRecoverySub: "Set a secret recovery phrase so you can reset your Admin PIN on the Sign-In page if you ever forget it.",
+    recoveryStatusSet: "Configured",
+    recoveryStatusUnset: "Not set",
+    saveRecoveryKeyBtn: "Save Recovery Key",
+
     usersManageTitle: "Users & Passwords",
     addUserToggleBtn: "+ Add User",
     saveUserBtn: "Save Changes",
@@ -276,6 +312,32 @@ window.PARE_I18N = {
     wrongPin: "ناو یان وشەی نهێنی هەڵەیە.",
     rateLimitedMsg: "هەوڵی هەڵە زۆر درا. تکایە ١ خولەک چاوەڕێ بکە.",
     networkErrMsg: "کێشەی پەیوەندی هەیە. دووبارە هەوڵبدەوە.",
+    accountPendingMsg: "هەژمارەکەت چاوەڕێی پەسەندکردنی ئەدمینە.",
+
+    // Self-Registration Request & Admin Forgot Password
+    requestAccountLink: "داواکاری هەژماری نوێ",
+    forgotAdminLink: "وشەی نهێنی ئەدمینت بیرچووە؟",
+    backToLoginLink: "گەڕانەوە بۆ چوونەژوورەوە",
+    requestAccountTitle: "داواکاری هەژمار",
+    requestAccountSub: "دوای پەسەندکردنی ئەدمین هەژمارەکەت دەکرێتەوە.",
+    submitRequestBtn: "ناردنی داواکاری",
+    requestSentMsg: "داواکارییەکەت نێردرا! دوای پەسەندکردنی ئەدمین دەتوانیت بچیتە ژوورەوە.",
+    recoverAdminTitle: "گۆڕینی وشەی نهێنی ئەدمین",
+    recoverKeyLabel: "کۆدی گەڕاندنەوەی ئەدمین",
+    recoverKeyPlaceholder: "کۆدی گەڕاندنەوە بنووسە",
+    newAdminPinLabel: "وشەی نهێنی نوێی ئەدمین",
+    resetPinBtn: "گۆڕینی وشەی نهێنی",
+    errRecoveryNotSet: "کۆدی گەڕاندنەوە دانەنراوە (بۆ گەڕاندنەوەی خێرا لە Google Apps Script فەنکشنی EMERGENCY_RESET_ADMIN_PIN_TO_1111 بکەیتەوە).",
+    errWrongRecoveryKey: "کۆدی گەڕاندنەوە هەڵەیە.",
+    recoverySuccessMsg: "وشەی نهێنی ئەدمین گۆڕدرا! ئێستا بە کۆدە نوێیەکە بچۆ ژوورەوە.",
+
+    // Profile Pictures (Max 9 MB)
+    profilePhotoLabel: "وێنەی پرۆفایل (تا 9MB)",
+    uploadPhotoBtn: "هەڵبژاردنی وێنە",
+    changeOwnPhotoBtn: "وێنە",
+    removePhotoBtn: "لابردن",
+    errAvatarTooLarge: "قەبارەی وێنە گەورەیە. زۆرترین قەبارە 9MB ـە.",
+    errAvatarInvalid: "تکایە وێنەیەکی دروست هەڵبژێرە (JPG, PNG, WebP).",
 
     // Roles
     roleAdmin: "ئەدمین",
@@ -411,6 +473,16 @@ window.PARE_I18N = {
     visLoginListHint: "کاتێک کوژاوەتەوە، هەر کەسە ناوی یەکەمی خۆی دەنووسێت.",
     stateOn: "کارایە",
     stateOff: "شاراوەیە",
+
+    pendingUsersTitle: "داواکاری بەکارهێنەری نوێ",
+    approveUserBtn: "پەسەندکردن",
+    rejectUserBtn: "ڕەتکردنەوە",
+
+    adminRecoverySectionTitle: "گەڕاندنەوەی وشەی نهێنی ئەدمین",
+    adminRecoverySub: "کۆدێکی نهێنی گەڕاندنەوە دابنێ بۆ ئەوەی ئەگەر وشەی نهێنی ئەدمینت بیرچوو لە پەڕەی چوونەژوورەوە بیگۆڕیت.",
+    recoveryStatusSet: "دانراوە",
+    recoveryStatusUnset: "دانەنراوە",
+    saveRecoveryKeyBtn: "پاشەکەوتکردنی کۆد",
 
     usersManageTitle: "بەکارهێنەران و وشەی نهێنی",
     addUserToggleBtn: "+ زیادکردنی کەس",

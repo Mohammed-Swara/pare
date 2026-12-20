@@ -435,6 +435,71 @@ body.taxi-page .nav-seg-item.active {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+.avatar-img {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  object-fit: cover;
+  display: block;
+  flex-shrink: 0;
+  border: 1px solid var(--border-subtle);
+}
+
+.avatar-img.lg,
+.avatar-mono.lg {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  font-size: 16px;
+}
+
+.avatar-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.login-links-row {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.link-btn {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 4px 2px;
+  min-height: auto;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--fg-secondary);
+}
+
+.link-btn:hover {
+  background: transparent;
+  border: none;
+  color: var(--fg-primary);
+  text-decoration: underline;
+}
+
+.success-msg {
+  color: var(--pos);
+  background: var(--pos-bg);
+  border: 1px solid var(--pos-border);
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-bottom: 10px;
 }
 
 .role-pill {

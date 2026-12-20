@@ -80,11 +80,16 @@
     return (
       '<section class="summary-strip stagger-1">' +
         '<div class="summary-user">' +
-          '<span class="avatar-mono">' + S.escapeHtml(UI.initialLetter(sessionUser.name)) + '</span>' +
+          '<div style="cursor:pointer;" data-common-action="open-own-avatar" title="' + S.escapeHtml(S.t("profilePhotoLabel")) + '">' +
+            UI.renderUserAvatar(sessionUser) +
+          '</div>' +
           '<div>' +
-            '<div style="display:flex; align-items:center; gap:6px;">' +
+            '<div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">' +
               '<strong>' + S.escapeHtml(sessionUser.name) + '</strong>' +
               '<span class="role-pill ' + (sessionUser.isAdmin ? "admin" : "") + '">' + S.escapeHtml(roleText) + '</span>' +
+              '<button type="button" class="btn-sm btn-ghost" style="padding:2px 7px; min-height:22px; font-size:11px;" data-common-action="open-own-avatar">' +
+                S.escapeHtml(S.t("changeOwnPhotoBtn")) +
+              '</button>' +
             '</div>' +
           '</div>' +
         '</div>' +
@@ -104,8 +109,51 @@
     );
   }
 
-  function renderPendingLoansStrip(summary) {
-    var pending = summary.pendingLoans || [];
+  function renderPendingUsersStrip(state, sessionUser) {
+    if (!sessionUser || !sessionUser.isAdmin) return "";
+    var pendingUsers = state.pendingUsers || [];
+    if (pendingUsers.length === 0) return "";
+
+    var rows = pendingUsers.map(function (pu) {
+      return (
+        '<div class="tap-item">' +
+          '<div style="padding:11px 16px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">' +
+            '<div style="display:flex; align-items:center; gap:10px;">' +
+              UI.renderUserAvatar(pu) +
+              '<strong>' + S.escapeHtml(pu.name) + '</strong>' +
+            '</div>' +
+            '<div class="chip-row">' +
+              '<button type="button" class="btn-sm btn-pos" data-ledger-action="approve-user-req" data-req-id="' + S.escapeHtml(pu.id) + '">' +
+                S.escapeHtml(S.t("approveUserBtn")) +
+              '</button>' +
+              '<button type="button" class="btn-sm btn-neg" data-ledger-action="reject-user-req" data-req-id="' + S.escapeHtml(pu.id) + '">' +
+                S.escapeHtml(S.t("rejectUserBtn")) +
+              '</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>'
+      );
+    }).join("");
+
+    return (
+      '<section class="elevated-card alert-warn stagger-1">' +
+        '<div class="card-head with-border">' +
+          '<h2 class="card-title ink-warn">' +
+            '<span class="dot-indicator warn"></span>' +
+            S.escapeHtml(S.t("pendingUsersTitle")) +
+            ' <span class="count-pill">' + pendingUsers.length + '</span>' +
+          '</h2>' +
+        '</div>' +
+        '<div class="tap-list">' + rows + '</div>' +
+      '</section>'
+    );
+  }
+
+  // Strictly visible ONLY to Admin and the involved recipient (c.approvalRequiredFrom)
+  function renderPendingLoansStrip(summary, sessionUser) {
+    var pending = (summary.pendingLoans || []).filter(function (c) {
+      return S.canUserSeePendingLoan(c, sessionUser);
+    });
     if (pending.length === 0) return "";
     var userMap = summary.userMap;
 
@@ -332,6 +380,7 @@
     var isAdmin = sessionUser && sessionUser.isAdmin;
 
     var rowsData = (state.calculations || []).filter(function (c) {
+      if (!S.canUserSeePendingLoan(c, sessionUser)) return false;
       if (filterPersonId === "ALL") return true;
       if (c.paidBy === filterPersonId || c.paidTo === filterPersonId) return true;
       if (Array.isArray(c.involved) && c.involved.indexOf(filterPersonId) !== -1) return true;
@@ -399,7 +448,7 @@
             : (c.status === "pending" ? S.t("statusPending") : (c.status === "rejected" ? S.t("statusRejected") : S.t("statusCounted")));
 
           var rightControls = "";
-          if (c.type === "expense" && c.status === "pending") {
+          if (c.type === "expense" && c.status === "pending" && (isAdmin || (sessionUser && sessionUser.id === c.approvalRequiredFrom))) {
             rightControls +=
               '<button type="button" class="btn-sm btn-pos" data-ledger-action="open-loan-decision" data-calc-id="' + S.escapeHtml(c.id) + '" data-decision="approve">' + S.escapeHtml(S.t("approveBtn")) + '</button>' +
               '<button type="button" class="btn-sm btn-neg" data-ledger-action="open-loan-decision" data-calc-id="' + S.escapeHtml(c.id) + '" data-decision="reject">' + S.escapeHtml(S.t("rejectBtn")) + '</button>';
@@ -531,7 +580,7 @@
         '<div class="tap-item ' + (isOpen ? "open" : "") + '">' +
           '<div class="tap-row" data-ledger-action="toggle-account" data-user-id="' + S.escapeHtml(uid) + '">' +
             '<div class="tap-left">' +
-              '<span class="avatar-mono">' + S.escapeHtml(UI.initialLetter(a.user.name)) + '</span>' +
+              UI.renderUserAvatar(a.user) +
               '<span class="tap-title">' + S.escapeHtml(a.user.name) + '</span>' +
             '</div>' +
             '<div class="tap-right">' +
@@ -828,8 +877,9 @@
       UI.renderTopbar("ledger", isSyncing) +
       '<main class="container">' +
         renderCompactSummaryStrip(state, summary, sessionUser) +
+        renderPendingUsersStrip(state, sessionUser) +
         UI.renderOpenReportsSection(state, sessionUser, "ledger") +
-        renderPendingLoansStrip(summary) +
+        renderPendingLoansStrip(summary, sessionUser) +
         renderAdminComposer(state, sessionUser) +
         renderPaymentsSection(state, summary, sessionUser) +
         renderSettlementsSection(state, summary, sessionUser) +
@@ -880,6 +930,20 @@
       composerOpen = !composerOpen;
       formError = "";
       render(state, false);
+    } else if (act === "approve-user-req") {
+      if (!sessionUser || !sessionUser.isAdmin) return;
+      await S.dispatch({
+        type: "APPROVE_USER_REQUEST",
+        payload: { requestId: btn.getAttribute("data-req-id"), taxiRole: "none" }
+      });
+      UI.showToast(S.t("toastApproved"));
+    } else if (act === "reject-user-req") {
+      if (!sessionUser || !sessionUser.isAdmin) return;
+      await S.dispatch({
+        type: "REJECT_USER_REQUEST",
+        payload: { requestId: btn.getAttribute("data-req-id") }
+      });
+      UI.showToast(S.t("toastRejected"));
     } else if (act === "toggle-payment") {
       var pid = btn.getAttribute("data-calc-id");
       expandedPayments[pid] = !expandedPayments[pid];
