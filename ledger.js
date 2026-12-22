@@ -42,9 +42,10 @@
     if (activeUsers.length === 0) return;
     var validIds = {};
     activeUsers.forEach(function (u) { validIds[u.id] = true; });
+    var sessionUser = S.getSessionUser();
 
     if (!formDraft.paidBy || !validIds[formDraft.paidBy]) {
-      formDraft.paidBy = activeUsers[0].id;
+      formDraft.paidBy = (sessionUser && validIds[sessionUser.id]) ? sessionUser.id : activeUsers[0].id;
     }
     formDraft.involved = (formDraft.involved || []).filter(function (id) { return validIds[id]; });
     if (formDraft.involved.length === 0 && !formDraft.directLoanMode && !formDraft.editId) {
@@ -159,15 +160,21 @@
 
     var rows = pending.map(function (c) {
       var payerName = (userMap[c.paidBy] && userMap[c.paidBy].name) || c.paidBy;
+      var isAdminQueue = c.approvalRequiredFrom === "ADMIN" || c.needsAdminApproval;
       var targetId = c.approvalRequiredFrom || (c.involved && c.involved[0]);
-      var targetName = (userMap[targetId] && userMap[targetId].name) || targetId;
+      var targetName = isAdminQueue
+        ? S.t("roleAdmin")
+        : ((userMap[targetId] && userMap[targetId].name) || targetId);
+      var subDetail = isAdminQueue
+        ? ('(' + S.escapeHtml(payerName) + ' · <span class="num">' + (c.involved ? c.involved.length : 1) + '</span>)')
+        : ('(' + S.escapeHtml(payerName) + ' ' + S.escapeHtml(S.t("paidForOnly")) + ' <strong>' + S.escapeHtml(targetName) + '</strong>)');
 
       return (
         '<div class="tap-item">' +
           '<div style="padding:11px 16px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">' +
             '<div>' +
               '<strong>' + S.escapeHtml(c.description) + '</strong> ' +
-              '<span class="ink-muted" style="font-size:12px;">(' + S.escapeHtml(payerName) + ' ' + S.escapeHtml(S.t("paidForOnly")) + ' <strong>' + S.escapeHtml(targetName) + '</strong>)</span>' +
+              '<span class="ink-muted" style="font-size:12px;">' + subDetail + '</span>' +
             '</div>' +
             '<div class="chip-row">' +
               '<span class="tap-amount ink-warn"><span class="num">' + S.escapeHtml(S.formatIQD(c.amount, true)) + '</span></span>' +
@@ -226,6 +233,12 @@
       headerText = S.t("caseSubsetText", { n: involved.length });
     }
 
+    var sessionUser = S.getSessionUser();
+    var viewerNeedsAdmin = sessionUser && !sessionUser.isAdmin && !isLoan && !formDraft.editId;
+    if (viewerNeedsAdmin) {
+      headerText += " · " + S.t("needsAdminApprovalHint");
+    }
+
     var shares = S.computeShares(amt, paidBy, involved);
     var itemsHtml = involved.map(function (uid) {
       var uName = userMap[uid] || uid;
@@ -239,7 +252,7 @@
     }).join("");
 
     return (
-      '<div class="preview-header ' + (isLoan ? "ink-warn" : "") + '">' + S.escapeHtml(headerText) + '</div>' +
+      '<div class="preview-header ' + ((isLoan || viewerNeedsAdmin) ? "ink-warn" : "") + '">' + S.escapeHtml(headerText) + '</div>' +
       '<div class="share-grid">' + itemsHtml + '</div>'
     );
   }
@@ -250,7 +263,7 @@
   }
 
   function renderAdminComposer(state, sessionUser) {
-    if (!sessionUser || !sessionUser.isAdmin) return "";
+    if (!sessionUser) return "";
     ensureDraftDefaults(state);
 
     var isOpen = composerOpen || Boolean(formDraft.editId);
@@ -743,14 +756,17 @@
     if (pageModal.type === "loan-decision") {
       var calc = (state.calculations || []).find(function (c) { return c.id === pageModal.calcId; });
       if (!calc) return "";
+      var sessionUserNow = S.getSessionUser();
       var targetId = calc.approvalRequiredFrom;
       var targetName = (userMap[targetId] && userMap[targetId].name) || targetId;
       var payerName = (userMap[calc.paidBy] && userMap[calc.paidBy].name) || calc.paidBy;
       var isReject = pageModal.decision === "reject";
       var title = isReject ? S.t("rejectModalTitle") : S.t("approveModalTitle");
       var promptText = isReject
-        ? S.t("rejectPromptFor", { name: targetName })
-        : S.t("approvePromptFor", { name: targetName });
+        ? S.t("rejectPromptFor", { name: (sessionUserNow && sessionUserNow.isAdmin ? sessionUserNow.name : targetName) })
+        : ((sessionUserNow && sessionUserNow.isAdmin && sessionUserNow.id !== targetId)
+            ? S.t("approvePromptAdminOrTarget", { name: targetName })
+            : S.t("approvePromptFor", { name: targetName }));
 
       return (
         '<div class="modal-backdrop" id="ledger-modal-backdrop">' +
@@ -1052,10 +1068,22 @@
       await S.dispatch({ type: "DELETE_CALCULATION", payload: { id: delId } });
       UI.showToast(S.t("toastDeleted"));
     } else if (act === "open-loan-decision") {
+      var targetCalcId = btn.getAttribute("data-calc-id");
+      var decType = btn.getAttribute("data-decision");
+      var targetCalc = (state.calculations || []).find(function (c) { return c.id === targetCalcId; });
+      // If it's a viewer-submitted shared payment awaiting Admin approval, Admin approves in 1 tap!
+      if (targetCalc && (targetCalc.approvalRequiredFrom === "ADMIN" || targetCalc.needsAdminApproval) && sessionUser && sessionUser.isAdmin) {
+        await S.dispatch({
+          type: "DECIDE_LOAN",
+          payload: { id: targetCalcId, decision: decType, pin: "", note: "" }
+        });
+        UI.showToast(decType === "reject" ? S.t("toastRejected") : S.t("toastApproved"));
+        return;
+      }
       pageModal = {
         type: "loan-decision",
-        calcId: btn.getAttribute("data-calc-id"),
-        decision: btn.getAttribute("data-decision"),
+        calcId: targetCalcId,
+        decision: decType,
         error: ""
       };
       render(state, false);
@@ -1155,11 +1183,14 @@
         directLoanMode: false
       };
 
+      var curUserForSubmit = S.getSessionUser();
+      var isNonAdminSubmit = Boolean(curUserForSubmit && !curUserForSubmit.isAdmin && !isEditing);
       await S.dispatch({
         type: isEditing ? "UPDATE_CALCULATION" : "ADD_CALCULATION",
         payload: payload
       });
-      UI.showToast(isEditing ? S.t("toastUpdated") : S.t("toastSaved"));
+      var wasPendingSubmit = isNonAdminSubmit || S.isCaseDLoan(payload.paidBy, payload.involved);
+      UI.showToast(isEditing ? S.t("toastUpdated") : (wasPendingSubmit ? S.t("toastSentForApproval") : S.t("toastSaved")));
       return;
     }
 

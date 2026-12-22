@@ -55,11 +55,48 @@
   function cleanAvatar(val) {
     if (!val) return "";
     var s = String(val).trim();
-    if (s.length > 65000) return "";
+    if (s.length > 30000) return "";
     if (!/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s)) {
       return "";
     }
     return s;
+  }
+
+  function compactStateForStorage(state) {
+    if (!state || typeof state !== "object") return state;
+    (state.users || []).forEach(function (u) {
+      if (u.active === false) {
+        u.avatar = "";
+        u.pin = "";
+      } else {
+        u.avatar = cleanAvatar(u.avatar);
+      }
+    });
+    state.reports = (state.reports || []).filter(function (r) { return !r.resolved; });
+    (state.calculations || []).forEach(function (c) {
+      if (!c.statusNote) delete c.statusNote;
+      if (!c.approvedAt) delete c.approvedAt;
+      if (!c.createdAt) delete c.createdAt;
+      if (c.reactions && typeof c.reactions === "object") {
+        Object.keys(c.reactions).forEach(function (rk) {
+          if (!Array.isArray(c.reactions[rk]) || c.reactions[rk].length === 0) {
+            delete c.reactions[rk];
+          }
+        });
+      }
+    });
+    (state.taxiEntries || []).forEach(function (t) {
+      if (!t.note) delete t.note;
+      if (!t.createdAt) delete t.createdAt;
+      if (t.reactions && typeof t.reactions === "object") {
+        Object.keys(t.reactions).forEach(function (rk) {
+          if (!Array.isArray(t.reactions[rk]) || t.reactions[rk].length === 0) {
+            delete t.reactions[rk];
+          }
+        });
+      }
+    });
+    return state;
   }
 
   function cleanDate(val) {
@@ -182,12 +219,12 @@
         };
         img.onload = function () {
           try {
-            var targetSize = 220;
+            // 128x128 square (~3x-4x Retina for 32-44px avatars) keeps DB tiny (~4-7KB per photo)
+            var targetSize = 128;
             var canvas = document.createElement("canvas");
             canvas.width = targetSize;
             canvas.height = targetSize;
             var ctx = canvas.getContext("2d");
-            // Fill white background in case of transparent PNG
             ctx.fillStyle = "#ffffff";
             ctx.fillRect(0, 0, targetSize, targetSize);
 
@@ -198,9 +235,13 @@
             var sy = Math.floor((sh - side) / 2);
             ctx.drawImage(img, sx, sy, side, side, 0, 0, targetSize, targetSize);
 
-            var outUrl = canvas.toDataURL("image/jpeg", 0.8);
-            if (outUrl.length > 62000) {
-              outUrl = canvas.toDataURL("image/jpeg", 0.62);
+            // Prefer WebP for ~40% smaller footprint, fall back to JPEG
+            var outUrl = canvas.toDataURL("image/webp", 0.72);
+            if (outUrl.indexOf("data:image/webp") !== 0 || outUrl.length > 28000) {
+              outUrl = canvas.toDataURL("image/jpeg", 0.72);
+            }
+            if (outUrl.length > 28000) {
+              outUrl = canvas.toDataURL("image/jpeg", 0.55);
             }
             resolve(cleanAvatar(outUrl));
           } catch (err) {
@@ -358,11 +399,17 @@
     return Array.isArray(involvedIds) && involvedIds.length === 1 && involvedIds[0] !== paidById;
   }
 
-  // Only Admin and the involved target recipient can view a pending/rejected Case D approval item
+  // Strictly controls who sees unapproved pending payments & approval buttons:
+  // - Admin-approval shared payments: ONLY Admin
+  // - 1-on-1 Case D acceptance payments: ONLY Admin and the involved recipient (approvalRequiredFrom)
   function canUserSeePendingLoan(calc, sessionUser) {
-    if (!calc || !calc.isDirectLoan || calc.status === "approved") return true;
+    if (!calc || calc.status === "approved") return true;
     if (!sessionUser) return false;
-    return Boolean(sessionUser.isAdmin || sessionUser.id === calc.approvalRequiredFrom);
+    if (sessionUser.isAdmin) return true;
+    if (calc.approvalRequiredFrom && calc.approvalRequiredFrom !== "ADMIN") {
+      return sessionUser.id === calc.approvalRequiredFrom;
+    }
+    return false;
   }
 
   function applyAction(currentState, action) {
@@ -380,22 +427,26 @@
         var paidByClean = sanitizeText(p.paidBy, 40);
         var shares = computeShares(amount, paidByClean, involved);
         var directLoan = isCaseDLoan(paidByClean, involved);
+        var currentActor = getSessionUser();
+        var addedByNonAdmin = Boolean(p.addedByNonAdmin !== undefined ? p.addedByNonAdmin : (currentActor && !currentActor.isAdmin));
+        var needsApproval = directLoan || addedByNonAdmin;
+        var approverId = directLoan ? involved[0] : (addedByNonAdmin ? "ADMIN" : null);
+
         state.calculations.unshift({
           id: makeId("calc"),
           seq: state.nextSeq++,
           type: "expense",
           date: cleanDate(p.date),
-          createdAt: nowStamp(),
           description: desc,
           amount: amount,
           paidBy: paidByClean,
+          submittedBy: currentActor ? currentActor.id : paidByClean,
           involved: involved,
           shares: shares,
           isDirectLoan: directLoan,
-          approvalRequiredFrom: directLoan ? involved[0] : null,
-          status: directLoan ? "pending" : "approved",
-          statusNote: "",
-          approvedAt: directLoan ? null : nowStamp(),
+          needsAdminApproval: Boolean(!directLoan && addedByNonAdmin),
+          approvalRequiredFrom: approverId,
+          status: needsApproval ? "pending" : "approved",
           reactions: {}
         });
         break;
@@ -455,17 +506,32 @@
 
       case "DECIDE_LOAN": {
         var loan = state.calculations.find(function (c) { return c.id === p.id; });
-        if (!loan || !loan.isDirectLoan) throw new Error("Loan record not found.");
+        if (!loan || loan.status === "approved") throw new Error("Pending payment not found.");
+        var actor = getSessionUser();
+
+        // Shared payment added by a regular user -> Admin approves directly
+        if (loan.approvalRequiredFrom === "ADMIN" || loan.needsAdminApproval) {
+          if (actor && !actor.isAdmin) throw new Error("FORBIDDEN");
+          loan.status = p.decision === "reject" ? "rejected" : "approved";
+          var aNote = sanitizeText(p.note, 200);
+          if (aNote) loan.statusNote = aNote;
+          break;
+        }
+
+        // 1-on-1 Direct payment -> Person 2 (recipient) PIN OR Admin PIN
         var targetUser = state.users.find(function (u) { return u.id === loan.approvalRequiredFrom; });
         if (!targetUser) throw new Error("Target user not found.");
-        if (targetUser.pin && sanitizeText(p.pin, 32) !== sanitizeText(targetUser.pin, 32)) {
+        var cleanSupplied = sanitizeText(p.pin, 32);
+        var targetPinOk = targetUser.pin && cleanSupplied === sanitizeText(targetUser.pin, 32);
+        var adminPinOk = actor && actor.isAdmin && actor.pin && cleanSupplied === sanitizeText(actor.pin, 32);
+        if ((targetUser.pin || (actor && actor.pin)) && !targetPinOk && !adminPinOk) {
           var err = new Error("WRONG_PIN");
           err.code = "WRONG_PIN";
           throw err;
         }
         loan.status = p.decision === "reject" ? "rejected" : "approved";
-        loan.statusNote = sanitizeText(p.note, 200);
-        loan.approvedAt = nowStamp();
+        var sNote = sanitizeText(p.note, 200);
+        if (sNote) loan.statusNote = sNote;
         break;
       }
 
@@ -533,11 +599,7 @@
       }
 
       case "RESOLVE_REPORT": {
-        var r = state.reports.find(function (x) { return x.id === p.id; });
-        if (r) {
-          r.resolved = true;
-          r.resolvedAt = nowStamp();
-        }
+        state.reports = state.reports.filter(function (x) { return x.id !== p.id; });
         break;
       }
 
@@ -860,6 +922,8 @@
         if (isReferenced) {
           remTarget.active = false;
           remTarget.isAdmin = false;
+          remTarget.avatar = "";
+          remTarget.pin = "";
         } else {
           state.users = state.users.filter(function (u) { return u.id !== p.id; });
         }
@@ -882,7 +946,7 @@
     }
 
     state.updatedAt = nowStamp();
-    return state;
+    return compactStateForStorage(state);
   }
 
   function computeLedgerSummary(state) {
@@ -1616,6 +1680,20 @@
           throw uErr;
         }
         writeRawSession({ userId: rawSess.userId, pin: updatedPin, loggedAt: nowStamp() });
+        // Prevent older V1/V2/V3 cloud backend from wiping newly saved avatar field!
+        if (!uData.backendVersion || uData.backendVersion < 4) {
+          var fixRes = await fetch(cUrl, {
+            method: "POST",
+            redirect: "follow",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({
+              auth: { userId: rawSess.userId, pin: updatedPin },
+              action: { type: "REPLACE_FULL_STATE", payload: { state: nextState } }
+            })
+          });
+          var fixData = safeJsonParse(await fixRes.text());
+          if (fixData && fixData.ok && fixData.state) uData = fixData;
+        }
         memoryState = normalizeState(uData.state);
         saveLocalState(memoryState);
       } finally {
@@ -1643,17 +1721,23 @@
         })
       });
       var data = safeJsonParse(await res.text());
+      // Legacy V1 server fallback for actions whose V1 handler lacked V4 approval modes (e.g. DECIDE_LOAN on viewer shared payment or Admin PIN)
+      if (data && !data.ok && !data.backendVersion && !data.code && action.type === "DECIDE_LOAN") {
+        var v1FixRes = await fetch(url, {
+          method: "POST",
+          redirect: "follow",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            auth: rawSess ? { userId: rawSess.userId, pin: rawSess.pin } : null,
+            action: { type: "REPLACE_FULL_STATE", payload: { state: nextState } }
+          })
+        });
+        var v1FixData = safeJsonParse(await v1FixRes.text());
+        if (v1FixData && v1FixData.ok && v1FixData.state) data = v1FixData;
+      }
       if (data && data.ok && data.state) {
-        // V1 server fallback for newly introduced V3 actions
-        var v3OnlyActions = {
-          "SET_ACCOUNTS_VISIBILITY": true,
-          "SET_LOGIN_NAMES_VISIBILITY": true,
-          "SET_ADMIN_RECOVERY_KEY": true,
-          "UPDATE_OWN_AVATAR": true,
-          "APPROVE_USER_REQUEST": true,
-          "REJECT_USER_REQUEST": true
-        };
-        if (!data.backendVersion && v3OnlyActions[action.type]) {
+        // Prevent older V1/V2/V3 cloud backend from wiping avatars, user payment pending flags, or new V4 fields!
+        if (!data.backendVersion || data.backendVersion < 4) {
           var syncRes = await fetch(url, {
             method: "POST",
             redirect: "follow",
